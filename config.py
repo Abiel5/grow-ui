@@ -33,6 +33,11 @@ DELAY_MICRO_SEC    = int(os.environ.get("DELAY_MICRO_SEC", "150"))
 DELAY_GRO_SEC      = int(os.environ.get("DELAY_GRO_SEC", "90"))
 DELAY_BLOOM_SEC    = int(os.environ.get("DELAY_BLOOM_SEC", "90"))
 
+# Nutrient containers: bottle size until one is set in the UI (16 US fl oz), and the
+# fraction of a container at or below which it is flagged low.
+NUTRIENT_DEFAULT_CAPACITY_ML = float(os.environ.get("NUTRIENT_DEFAULT_CAPACITY_ML", "473.18"))
+NUTRIENT_LOW_FRACTION        = float(os.environ.get("NUTRIENT_LOW_FRACTION", "0.20"))
+
 # System definitions — add entries here to support multiple tents/dosers.
 # pumps maps logical nutrient roles to ESP32 pump_id strings.
 SYSTEMS = [

@@ -328,6 +328,74 @@
     .dev-sensor.ok   { border-color: #14532d; color: #4ade80; }
     .dev-sensor.fail { border-color: #7f1d1d; color: #f87171; }
 
+    /* ── Nutrient levels ── */
+    .levels-card { grid-column: 1 / -1; }
+    .levels-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+    .levels-head .card-title { margin-bottom: 0; }
+    .unit-toggle { display: flex; gap: 0.3rem; }
+    .unit-btn {
+      padding: 0.2rem 0.6rem;
+      font-size: 0.75rem;
+      border-radius: 6px;
+      border: 1px solid #374151;
+      background: #111827;
+      color: #9ca3af;
+    }
+    .unit-btn.active { border-color: #38bdf8; color: #38bdf8; background: #0c2b40; }
+    .levels-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.8rem; }
+    .level-tile {
+      background: #111827;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      padding: 0.8rem;
+    }
+    .level-tile.low { border-color: #7f1d1d; }
+    .level-body { display: flex; align-items: center; gap: 0.8rem; }
+    .level-bottle { width: 44px; height: 88px; flex: none; }
+    .bottle-outline { fill: #1f2937; stroke: #4b5563; stroke-width: 1.5; }
+    .bottle-fill { fill: #38bdf8; transition: height 0.4s, y 0.4s; }
+    .level-tile.low .bottle-fill { fill: #f87171; }
+    .level-tile.unset .bottle-outline { stroke-dasharray: 3 3; }
+    .bottle-mark { stroke: #6b7280; stroke-width: 1; stroke-dasharray: 2 2; }
+    .level-name { font-size: 0.82rem; color: #9ca3af; display: flex; align-items: center; gap: 0.4rem; }
+    .level-amt { font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; color: #e5e7eb; line-height: 1.2; }
+    .level-amt small { font-size: 0.8rem; font-weight: 500; color: #9ca3af; }
+    .level-sub { font-size: 0.78rem; color: #6b7280; font-variant-numeric: tabular-nums; }
+    .level-tile.unset .level-amt { font-size: 0.95rem; color: #6b7280; font-weight: 500; }
+    .level-tile.low .level-amt { color: #f87171; }
+    .low-badge {
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      padding: 0.1rem 0.4rem;
+      border-radius: 999px;
+      background: #450a0a;
+      color: #f87171;
+    }
+    .level-edit-btn {
+      margin-top: 0.6rem;
+      padding: 0.25rem 0.6rem;
+      font-size: 0.75rem;
+      background: #374151;
+      color: #9ca3af;
+    }
+    .level-edit-btn:hover { background: #4b5563; }
+    .level-form { margin-top: 0.7rem; }
+    .level-form label { display: block; font-size: 0.72rem; color: #9ca3af; margin: 0.4rem 0 0.15rem; }
+    .level-form input {
+      width: 100%;
+      padding: 0.35rem 0.5rem;
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 6px;
+      color: #e5e7eb;
+      font-size: 0.85rem;
+    }
+    .level-form input:focus { outline: none; border-color: #38bdf8; }
+    .level-form-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.6rem; }
+    .level-form-actions button { padding: 0.3rem 0.7rem; font-size: 0.78rem; }
+    .level-form .err { color: #f87171; font-size: 0.75rem; margin-top: 0.4rem; }
+
     @media (max-width: 680px) {
       .pumps-main, .sensors-main { grid-template-columns: 1fr; }
       .devices-grid { grid-template-columns: 1fr; }
@@ -356,6 +424,19 @@
 <!-- ── Pumps tab ─────────────────────────────────────────────────────────── -->
 <div id="pumps-tab" class="tab-panel active">
   <div class="pumps-main">
+
+    <div class="card levels-card">
+      <div class="levels-head">
+        <div class="card-title">Nutrient Levels</div>
+        <div class="unit-toggle">
+          <button type="button" class="unit-btn active" data-unit="ml" onclick="setLevelUnit('ml')">ml</button>
+          <button type="button" class="unit-btn" data-unit="oz" onclick="setLevelUnit('oz')">oz</button>
+        </div>
+      </div>
+      <div class="levels-grid" id="levels-grid">
+        <div class="level-sub">Loading…</div>
+      </div>
+    </div>
 
     <div class="card">
       <div class="card-title">Dose</div>
@@ -766,6 +847,155 @@
     setTimeout(() => { btnSelected.disabled = false; btnAll.disabled = false; }, 3500);
   }
 
+  // ── Nutrient levels ───────────────────────────────────────────────────────
+  const ML_PER_OZ = 29.5735;
+  let levelUnit = 'ml';
+  try { if (localStorage.getItem('levelUnit') === 'oz') levelUnit = 'oz'; } catch (e) {}
+  let levelData = null;      // last /nutrients response
+  let levelEditing = null;   // pump_id whose form is open; the grid is not redrawn meanwhile
+  let levelTimer = null;
+
+  function toUnit(ml)   { return levelUnit === 'oz' ? ml / ML_PER_OZ : ml; }
+  function fromUnit(v)  { return levelUnit === 'oz' ? v * ML_PER_OZ : v; }
+  function fmtVol(ml)   { return levelUnit === 'oz' ? toUnit(ml).toFixed(1) : String(Math.round(ml)); }
+  function fmtInput(ml) { return String(+toUnit(ml).toFixed(levelUnit === 'oz' ? 2 : 0)); }
+
+  function setLevelUnit(unit) {
+    levelUnit = unit;
+    try { localStorage.setItem('levelUnit', unit); } catch (e) {}
+    document.querySelectorAll('.unit-btn').forEach(b => b.classList.toggle('active', b.dataset.unit === unit));
+    levelEditing = null;
+    renderLevels();
+  }
+
+  function bottleSvg(c) {
+    const top = 24, h = 60;                       // body of the bottle
+    const fh = c.fraction == null ? 0 : h * c.fraction;
+    const markY = top + h * (1 - levelData.low_fraction);
+    const id = 'clip-' + c.pump_id;
+    return `<svg class="level-bottle" viewBox="0 0 44 88" aria-hidden="true">
+      <defs><clipPath id="${id}"><rect x="6" y="${top}" width="32" height="${h}" rx="6"/></clipPath></defs>
+      <rect class="bottle-outline" x="15" y="8" width="14" height="18" rx="2"/>
+      <rect class="bottle-outline" x="12" y="2" width="20" height="8" rx="2"/>
+      <rect class="bottle-outline" x="6" y="${top}" width="32" height="${h}" rx="6"/>
+      <rect class="bottle-fill" x="6" y="${top + h - fh}" width="32" height="${fh}" clip-path="url(#${id})"/>
+      <line class="bottle-mark" x1="6" x2="38" y1="${markY}" y2="${markY}"/>
+    </svg>`;
+  }
+
+  function levelForm(c) {
+    const cap = fmtInput(c.capacity_ml);
+    const lvl = c.level_ml == null ? '' : fmtInput(c.level_ml);
+    return `<div class="level-form">
+      <label>Bottle size (${levelUnit})</label>
+      <input type="number" id="lf-cap" min="0" step="any" value="${cap}" data-init="${cap}">
+      <label>Current level (${levelUnit})</label>
+      <input type="number" id="lf-lvl" min="0" step="any" value="${lvl}" data-init="${lvl}" placeholder="not set">
+      <div class="level-form-actions">
+        <button type="button" class="btn-send" onclick="saveLevel('${c.pump_id}', false)">Save</button>
+        <button type="button" class="btn-dose" onclick="saveLevel('${c.pump_id}', true)">New bottle (full)</button>
+        <button type="button" class="btn-clear-sel" onclick="closeLevelForm()">Cancel</button>
+      </div>
+      <div class="err" id="lf-err"></div>
+    </div>`;
+  }
+
+  function renderLevels() {
+    if (!levelData) return;
+    document.getElementById('levels-grid').innerHTML = levelData.containers.map(c => {
+      const unset = c.level_ml == null;
+      const cls = 'level-tile' + (c.low ? ' low' : '') + (unset ? ' unset' : '');
+      const amt = unset ? 'Level not set' : `${fmtVol(c.level_ml)} <small>${levelUnit}</small>`;
+      const sub = unset
+        ? `${fmtVol(c.capacity_ml)} ${levelUnit} bottle`
+        : `${c.percent}% of ${fmtVol(c.capacity_ml)} ${levelUnit}`;
+      const action = levelEditing === c.pump_id
+        ? levelForm(c)
+        : `<button type="button" class="level-edit-btn" onclick="openLevelForm('${c.pump_id}')">Set / refill</button>`;
+      return `<div class="${cls}">
+        <div class="level-body">
+          ${bottleSvg(c)}
+          <div>
+            <div class="level-name">${c.label}${c.low ? '<span class="low-badge">LOW</span>' : ''}</div>
+            <div class="level-amt">${amt}</div>
+            <div class="level-sub">${sub}</div>
+          </div>
+        </div>
+        ${action}
+      </div>`;
+    }).join('');
+  }
+
+  async function loadLevels() {
+    try {
+      const resp = await fetch('/nutrients');
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'request failed');
+      levelData = data;
+      if (!levelEditing) renderLevels();
+    } catch (e) {
+      if (!levelData) {
+        document.getElementById('levels-grid').innerHTML =
+          '<div class="level-sub">Could not load levels: ' + e.message + '</div>';
+      }
+    }
+  }
+
+  function openLevelForm(pumpId) { levelEditing = pumpId; renderLevels(); }
+  function closeLevelForm()      { levelEditing = null;   renderLevels(); }
+
+  async function saveLevel(pumpId, full) {
+    const capEl = document.getElementById('lf-cap');
+    const lvlEl = document.getElementById('lf-lvl');
+    const err = document.getElementById('lf-err');
+    err.textContent = '';
+    const body = {};
+
+    if (capEl.value !== capEl.dataset.init) {
+      const cap = parseFloat(capEl.value);
+      if (!(cap > 0)) { err.textContent = 'Enter a bottle size above 0.'; return; }
+      body.capacity_ml = fromUnit(cap);
+    }
+    if (full) {
+      body.level_ml = body.capacity_ml != null
+        ? body.capacity_ml
+        : levelData.containers.find(c => c.pump_id === pumpId).capacity_ml;
+    } else if (lvlEl.value !== lvlEl.dataset.init && lvlEl.value !== '') {
+      const lvl = parseFloat(lvlEl.value);
+      if (!(lvl >= 0)) { err.textContent = 'Enter a level of 0 or more.'; return; }
+      const capNow = parseFloat(capEl.value);
+      if (lvl > capNow + 0.05) { err.textContent = 'Level is more than the bottle size.'; return; }
+      body.level_ml = fromUnit(lvl);
+    }
+    if (!Object.keys(body).length) { closeLevelForm(); return; }
+
+    try {
+      const resp = await fetch('/nutrients/' + pumpId, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) { err.textContent = data.error || 'Save failed.'; return; }
+    } catch (e) {
+      err.textContent = 'Save failed: ' + e.message;
+      return;
+    }
+    levelEditing = null;
+    loadLevels();
+  }
+
+  // A finished dose changes a level. Replayed events on page load would fire this many
+  // times at once, so the reload is debounced.
+  function scheduleLevelsLoad() {
+    clearTimeout(levelTimer);
+    levelTimer = setTimeout(loadLevels, 600);
+  }
+
+  document.querySelectorAll('.unit-btn').forEach(b => b.classList.toggle('active', b.dataset.unit === levelUnit));
+  loadLevels();
+  setInterval(loadLevels, 60000);
+
   // ── History ───────────────────────────────────────────────────────────────
   async function loadHistory() {
     const resp = await fetch('/history');
@@ -1069,6 +1299,8 @@
         document.getElementById('abort-btn').classList.remove('visible');
       }
     }
+
+    if (msg.type === 'pump_event' && msg.state === 'completed') scheduleLevelsLoad();
 
     // Update sensor readings display
     if (msg._topic && msg._topic.startsWith('esp32/sensors/status')) {

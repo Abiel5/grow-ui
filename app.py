@@ -12,6 +12,7 @@ import secrets
 from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, url_for
 
 import devices
+import nutrients
 from history import log_dosing_event, parse_dose_ml, query_history
 
 from config import (
@@ -28,6 +29,7 @@ from config import (
     MQTT_RESP_TOPIC,
     MQTT_STATUS_TOPIC,
     MQTT_USER,
+    NUTRIENT_LOW_FRACTION,
     SENSOR_CMD_TOPIC,
     SENSOR_RESP_TOPIC,
     SENSOR_STATUS_TOPIC,
@@ -125,6 +127,9 @@ def _on_message(client, userdata, msg):
         devices.record(msg.topic, payload, retained=bool(msg.retain))
     except Exception:
         pass  # device tracking must never block the live event stream
+    if msg.topic == MQTT_RESP_TOPIC:
+        # Counted before the broadcast so a browser that refetches on this event sees it.
+        nutrients.record_pump_event(payload)
     # Heartbeats are kept out of the replay buffer: two controllers send one every 30 s,
     # which would push batch events out of the last 100 within half an hour.
     broadcast(payload, replay=payload.get("type") != "controller_status")
@@ -315,6 +320,43 @@ def dose():
 @login_required
 def history():
     return jsonify(query_history())
+
+
+def _pump_ids() -> list:
+    """Every configured pump, in display order."""
+    known = {pid for s in SYSTEMS for pid in s["pumps"].values()}
+    return [pid for pid in PUMP_ORDER if pid in known] + sorted(known - set(PUMP_ORDER))
+
+
+@app.route("/nutrients")
+@login_required
+def nutrients_status():
+    try:
+        rows = nutrients.snapshot(_pump_ids())
+    except Exception as e:
+        return jsonify({"error": "could not read container levels: {}".format(e)}), 500
+    for row in rows:
+        row["label"] = PUMP_LABELS.get(row["pump_id"], row["pump_id"])
+    return jsonify({"containers": rows, "low_fraction": NUTRIENT_LOW_FRACTION})
+
+
+@app.route("/nutrients/<pump_id>", methods=["POST"])
+@login_required
+def nutrients_set(pump_id):
+    if pump_id not in _pump_ids():
+        return jsonify({"error": "unknown pump_id: {}".format(pump_id)}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        nutrients.set_container(
+            pump_id,
+            capacity_ml=data.get("capacity_ml"),
+            level_ml=data.get("level_ml"),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": "could not save: {}".format(e)}), 500
+    return jsonify({"ok": True})
 
 
 @app.route("/devices")

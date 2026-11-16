@@ -38,6 +38,8 @@ vanilla-JS single page (no framework), SQLite.
 - `app.py` — routes, MQTT client, SSE broadcast, dosing logic, auth
 - `config.py` — loads `.env`; topics, recipes, systems, delays, defaults
 - `history.py` — SQLite writes for `dosing_events`, reads for the History tab
+- `nutrients.py` — container sizes and levels for the Nutrient Levels card, and the
+  usage counted from the pump's completion events
 - `devices.py` — in-memory health of the two ESP32s (heartbeats, sensor pass/fail, last
   batch), judged against the `DEVICE_*` thresholds; feeds the Devices tab
 - `templates/index.html` — the whole UI (Pumps, Sensors, History, Devices tabs)
@@ -55,6 +57,8 @@ vanilla-JS single page (no framework), SQLite.
 | `POST /sensor_read` | `read` / `read_all` to the sensor ESP32 |
 | `POST /sensor_cmd` | Raw Atlas command for `ph` or `ec` (calibration) |
 | `GET /history` | Last 50 dosing events and sensor readings |
+| `GET /nutrients` | Level, size and low flag for every pump's container |
+| `POST /nutrients/<pump_id>` | Set a container's `capacity_ml` and/or `level_ml` (refill or correction) |
 | `GET /devices` | Live status of both controllers, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
 
@@ -84,6 +88,24 @@ Pump names: `calmag`, `micro`, `gro`, `bloom`, `phup`, `phdown`. Sensor names: `
 Math: Cal-Mag is `gallons × CALMAG_ML_PER_GAL` (flat, **not** scaled by strength). Micro,
 Gro and Bloom are `gallons × STAGE_RECIPES[stage][nutrient] × strength`. Recipes are GH
 Flora ml/gal at full strength; the default strength is 0.33.
+
+## Nutrient levels
+
+The top of the Pumps tab shows a bottle graphic, a number and a percentage per pump, with
+a LOW badge at or below `NUTRIENT_LOW_FRACTION` (20%). A level is the last value the
+operator set, minus the volume dispensed since. Setting a level restarts the count, so a
+new bottle is "Set / refill" then "New bottle (full)". Sizes and levels display in ml or
+oz (a browser preference) and are stored in ml. Until a size is set a bottle is
+`NUTRIENT_DEFAULT_CAPACITY_ML` (16 oz).
+
+- Usage is counted in `_on_message` from `pump_event` `completed` messages on
+  `esp32/pump/resp`, using `reported_ml` when present, otherwise `estimated_ml`. It does
+  not use `dosing_events`, so doses from Mycodo or manual commands count too, and a
+  batch that is aborted counts only what ran.
+- Tables `nutrient_containers` and `nutrient_usage` are in the shared `grow_history.db`
+  and written only by grow-ui. They are created on first use.
+- The level is an estimate from timer-based volumes, not a measurement. Correct it by
+  hand when it drifts.
 
 ## Authentication
 
@@ -116,6 +138,7 @@ never raises: a failed write is silent.
 | `DELAY_MICRO_SEC` | `150` | After Micro |
 | `DELAY_GRO_SEC` | `90` | After Gro |
 | `DELAY_BLOOM_SEC` | `90` | After Bloom |
+| `NUTRIENT_DEFAULT_CAPACITY_ML` / `NUTRIENT_LOW_FRACTION` | `473.18` / `0.20` | Bottle size until set (16 oz), and the fraction at or below which a container shows LOW |
 | `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red |
 | `DEVICE_READING_WARN_SEC` / `_DOWN_SEC` | `90` / `180` | Devices tab: sensor reading age that flags amber / red |
 
