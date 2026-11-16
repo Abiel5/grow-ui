@@ -337,7 +337,11 @@ def nutrients_status():
         return jsonify({"error": "could not read container levels: {}".format(e)}), 500
     for row in rows:
         row["label"] = PUMP_LABELS.get(row["pump_id"], row["pump_id"])
-    return jsonify({"containers": rows, "low_fraction": NUTRIENT_LOW_FRACTION})
+    return jsonify({
+        "containers": rows,
+        "low_fraction": NUTRIENT_LOW_FRACTION,
+        "colors": nutrients.palette(),
+    })
 
 
 @app.route("/nutrients/<pump_id>", methods=["POST"])
@@ -351,6 +355,7 @@ def nutrients_set(pump_id):
             pump_id,
             capacity_ml=data.get("capacity_ml"),
             level_ml=data.get("level_ml"),
+            color=data.get("color"),
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

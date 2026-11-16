@@ -353,7 +353,7 @@
     .level-body { display: flex; align-items: center; gap: 0.8rem; }
     .level-bottle { width: 44px; height: 88px; flex: none; }
     .bottle-outline { fill: #1f2937; stroke: #4b5563; stroke-width: 1.5; }
-    .bottle-fill { fill: #38bdf8; transition: height 0.4s, y 0.4s; }
+    .bottle-fill { transition: height 0.4s, y 0.4s; }  /* color comes from the fill attribute */
     .level-tile.low .bottle-fill { fill: #f87171; }
     .level-tile.unset .bottle-outline { stroke-dasharray: 3 3; }
     .bottle-mark { stroke: #6b7280; stroke-width: 1; stroke-dasharray: 2 2; }
@@ -392,6 +392,15 @@
       font-size: 0.85rem;
     }
     .level-form input:focus { outline: none; border-color: #38bdf8; }
+    .swatches { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+    .swatch {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid #374151;
+    }
+    .swatch.selected { border-color: #fff; box-shadow: 0 0 0 2px #111827 inset; }
     .level-form-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.6rem; }
     .level-form-actions button { padding: 0.3rem 0.7rem; font-size: 0.78rem; }
     .level-form .err { color: #f87171; font-size: 0.75rem; margin-top: 0.4rem; }
@@ -853,6 +862,7 @@
   try { if (localStorage.getItem('levelUnit') === 'oz') levelUnit = 'oz'; } catch (e) {}
   let levelData = null;      // last /nutrients response
   let levelEditing = null;   // pump_id whose form is open; the grid is not redrawn meanwhile
+  let levelFormColor = null; // color picked in the open form
   let levelTimer = null;
 
   function toUnit(ml)   { return levelUnit === 'oz' ? ml / ML_PER_OZ : ml; }
@@ -878,7 +888,7 @@
       <rect class="bottle-outline" x="15" y="8" width="14" height="18" rx="2"/>
       <rect class="bottle-outline" x="12" y="2" width="20" height="8" rx="2"/>
       <rect class="bottle-outline" x="6" y="${top}" width="32" height="${h}" rx="6"/>
-      <rect class="bottle-fill" x="6" y="${top + h - fh}" width="32" height="${fh}" clip-path="url(#${id})"/>
+      <rect class="bottle-fill" fill="${c.color_hex}" x="6" y="${top + h - fh}" width="32" height="${fh}" clip-path="url(#${id})"/>
       <line class="bottle-mark" x1="6" x2="38" y1="${markY}" y2="${markY}"/>
     </svg>`;
   }
@@ -891,6 +901,11 @@
       <input type="number" id="lf-cap" min="0" step="any" value="${cap}" data-init="${cap}">
       <label>Current level (${levelUnit})</label>
       <input type="number" id="lf-lvl" min="0" step="any" value="${lvl}" data-init="${lvl}" placeholder="not set">
+      <label>Color</label>
+      <div class="swatches">
+        ${levelData.colors.map(k => `<button type="button" class="swatch${k.name === levelFormColor ? ' selected' : ''}"
+          style="background:${k.hex}" title="${k.name}" aria-label="${k.name}" onclick="pickLevelColor('${k.name}')"></button>`).join('')}
+      </div>
       <div class="level-form-actions">
         <button type="button" class="btn-send" onclick="saveLevel('${c.pump_id}', false)">Save</button>
         <button type="button" class="btn-dose" onclick="saveLevel('${c.pump_id}', true)">New bottle (full)</button>
@@ -941,8 +956,21 @@
     }
   }
 
-  function openLevelForm(pumpId) { levelEditing = pumpId; renderLevels(); }
-  function closeLevelForm()      { levelEditing = null;   renderLevels(); }
+  function openLevelForm(pumpId) {
+    levelEditing = pumpId;
+    levelFormColor = levelData.containers.find(c => c.pump_id === pumpId).color;
+    renderLevels();
+  }
+  function closeLevelForm() { levelEditing = null; renderLevels(); }
+
+  // The swatches only mark the choice; it is saved with the rest of the form. Redrawing
+  // would wipe the typed numbers, so the two fields are kept and put back.
+  function pickLevelColor(name) {
+    levelFormColor = name;
+    const keep = ['lf-cap', 'lf-lvl'].map(id => document.getElementById(id).value);
+    renderLevels();
+    ['lf-cap', 'lf-lvl'].forEach((id, i) => { document.getElementById(id).value = keep[i]; });
+  }
 
   async function saveLevel(pumpId, full) {
     const capEl = document.getElementById('lf-cap');
@@ -967,6 +995,8 @@
       if (lvl > capNow + 0.05) { err.textContent = 'Level is more than the bottle size.'; return; }
       body.level_ml = fromUnit(lvl);
     }
+    const current = levelData.containers.find(c => c.pump_id === pumpId);
+    if (levelFormColor !== current.color) body.color = levelFormColor;
     if (!Object.keys(body).length) { closeLevelForm(); return; }
 
     try {

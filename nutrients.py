@@ -26,6 +26,19 @@ _lock = threading.Lock()
 
 MAX_CAPACITY_ML = 20000.0
 
+# Colors a bottle can be filled with. Red is left out because it marks a low container.
+COLORS = {
+    "blue":   "#38bdf8",
+    "green":  "#4ade80",
+    "yellow": "#facc15",
+    "orange": "#fb923c",
+    "pink":   "#f472b6",
+    "purple": "#a78bfa",
+    "teal":   "#2dd4bf",
+    "white":  "#e5e7eb",
+}
+DEFAULT_COLOR = "blue"
+
 
 def _conn():
     c = sqlite3.connect(DB_PATH)
@@ -39,7 +52,8 @@ def _ensure_schema(conn):
             pump_id      TEXT PRIMARY KEY,
             capacity_ml  REAL NOT NULL,
             level_ml     REAL,
-            level_set_ts REAL
+            level_set_ts REAL,
+            color        TEXT
         );
         CREATE TABLE IF NOT EXISTS nutrient_usage (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +66,16 @@ def _ensure_schema(conn):
         CREATE INDEX IF NOT EXISTS idx_nutrient_usage_pump_ts
             ON nutrient_usage (pump_id, ts);
     """)
+    # The table predates the color column on databases created by the first release.
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(nutrient_containers)")}
+    if "color" not in columns:
+        conn.execute("ALTER TABLE nutrient_containers ADD COLUMN color TEXT")
     conn.commit()
+
+
+def palette():
+    """The selectable colors, in display order."""
+    return [{"name": n, "hex": h} for n, h in COLORS.items()]
 
 
 def dispensed_ml(msg):
@@ -99,8 +122,11 @@ def _view(pump_id, row, used_ml):
     if row is not None and row["level_ml"] is not None:
         level = max(0.0, min(capacity, row["level_ml"] - used_ml))
     fraction = None if level is None else level / capacity
+    color = row["color"] if row is not None and row["color"] in COLORS else DEFAULT_COLOR
     return {
         "pump_id": pump_id,
+        "color": color,
+        "color_hex": COLORS[color],
         "capacity_ml": round(capacity, 1),
         "level_ml": None if level is None else round(level, 1),
         "fraction": None if fraction is None else round(fraction, 4),
@@ -145,14 +171,16 @@ def _positive(value, name):
     return v
 
 
-def set_container(pump_id, capacity_ml=None, level_ml=None):
-    """Set a container's size and/or its current level (both in ml).
+def set_container(pump_id, capacity_ml=None, level_ml=None, color=None):
+    """Set a container's size, its current level (both in ml) and/or its color.
 
     Setting the level restarts the count: usage before this moment no longer matters.
     Raises ValueError for bad input and sqlite3.Error if the write fails.
     """
-    if capacity_ml is None and level_ml is None:
-        raise ValueError("capacity_ml or level_ml is required")
+    if capacity_ml is None and level_ml is None and color is None:
+        raise ValueError("capacity_ml, level_ml or color is required")
+    if color is not None and color not in COLORS:
+        raise ValueError("color must be one of: {}".format(", ".join(COLORS)))
     if capacity_ml is not None:
         capacity_ml = _positive(capacity_ml, "capacity_ml")
         if not (0 < capacity_ml <= MAX_CAPACITY_ML):
@@ -174,29 +202,37 @@ def set_container(pump_id, capacity_ml=None, level_ml=None):
             if level_ml is not None and level_ml > capacity + 0.05:
                 raise ValueError("level_ml is more than the container holds ({:.0f} ml)".format(capacity))
 
-            if level_ml is not None:
-                level, set_ts = min(level_ml, capacity), time.time()
-            else:
-                # Capacity only: keep the level as it stands now, so the count carries on.
-                level, set_ts = None, None
-                if row is not None and row["level_ml"] is not None:
-                    used = conn.execute(
-                        "SELECT COALESCE(SUM(volume_ml), 0) FROM nutrient_usage "
-                        "WHERE pump_id = ? AND ts > ?",
-                        (pump_id, row["level_set_ts"]),
-                    ).fetchone()[0]
-                    level = max(0.0, min(capacity, row["level_ml"] - used))
-                    set_ts = time.time()
+            if capacity_ml is not None or level_ml is not None:
+                if level_ml is not None:
+                    level, set_ts = min(level_ml, capacity), time.time()
+                else:
+                    # Capacity only: keep the level as it stands now, so the count carries on.
+                    level, set_ts = None, None
+                    if row is not None and row["level_ml"] is not None:
+                        used = conn.execute(
+                            "SELECT COALESCE(SUM(volume_ml), 0) FROM nutrient_usage "
+                            "WHERE pump_id = ? AND ts > ?",
+                            (pump_id, row["level_set_ts"]),
+                        ).fetchone()[0]
+                        level = max(0.0, min(capacity, row["level_ml"] - used))
+                        set_ts = time.time()
 
-            conn.execute(
-                "INSERT INTO nutrient_containers (pump_id, capacity_ml, level_ml, level_set_ts) "
-                "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(pump_id) DO UPDATE SET "
-                "capacity_ml = excluded.capacity_ml, "
-                "level_ml = excluded.level_ml, "
-                "level_set_ts = excluded.level_set_ts",
-                (pump_id, capacity, level, set_ts),
-            )
+                conn.execute(
+                    "INSERT INTO nutrient_containers (pump_id, capacity_ml, level_ml, level_set_ts) "
+                    "VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(pump_id) DO UPDATE SET "
+                    "capacity_ml = excluded.capacity_ml, "
+                    "level_ml = excluded.level_ml, "
+                    "level_set_ts = excluded.level_set_ts",
+                    (pump_id, capacity, level, set_ts),
+                )
+            if color is not None:
+                # capacity_ml only fills in a brand-new row; an existing one keeps its size.
+                conn.execute(
+                    "INSERT INTO nutrient_containers (pump_id, capacity_ml, color) VALUES (?, ?, ?) "
+                    "ON CONFLICT(pump_id) DO UPDATE SET color = excluded.color",
+                    (pump_id, NUTRIENT_DEFAULT_CAPACITY_ML, color),
+                )
             conn.commit()
         finally:
             conn.close()

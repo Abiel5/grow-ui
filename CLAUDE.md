@@ -58,7 +58,7 @@ vanilla-JS single page (no framework), SQLite.
 | `POST /sensor_cmd` | Raw Atlas command for `ph` or `ec` (calibration) |
 | `GET /history` | Last 50 dosing events and sensor readings |
 | `GET /nutrients` | Level, size and low flag for every pump's container |
-| `POST /nutrients/<pump_id>` | Set a container's `capacity_ml` and/or `level_ml` (refill or correction) |
+| `POST /nutrients/<pump_id>` | Set a container's `capacity_ml`, `level_ml` and/or `color` (refill, correction or recolor) |
 | `GET /devices` | Live status of both controllers, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
 
@@ -98,12 +98,16 @@ new bottle is "Set / refill" then "New bottle (full)". Sizes and levels display 
 oz (a browser preference) and are stored in ml. Until a size is set a bottle is
 `NUTRIENT_DEFAULT_CAPACITY_ML` (16 oz).
 
+- Each bottle's fill color is picked from a fixed palette (`COLORS` in `nutrients.py`) in
+  the Set / refill form and stored server-side so every device agrees. Red is not offered
+  because a low bottle always draws red. Blue is the default.
 - Usage is counted in `_on_message` from `pump_event` `completed` messages on
   `esp32/pump/resp`, using `reported_ml` when present, otherwise `estimated_ml`. It does
   not use `dosing_events`, so doses from Mycodo or manual commands count too, and a
   batch that is aborted counts only what ran.
 - Tables `nutrient_containers` and `nutrient_usage` are in the shared `grow_history.db`
-  and written only by grow-ui. They are created on first use.
+  and written only by grow-ui. They are created on first use, and `nutrients.py` adds the
+  `color` column itself to a table made before it existed, so no manual `ALTER TABLE`.
 - The level is an estimate from timer-based volumes, not a measurement. Correct it by
   hand when it drifts.
 
