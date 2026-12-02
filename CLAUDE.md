@@ -11,7 +11,7 @@ It does four things:
 
 - computes nutrient doses from gallons, growth stage and strength, and publishes them as
   one `batch` to the pump ESP32 over MQTT
-- sends manual pump commands and sensor read/calibration commands
+- sends manual pump commands, sensor read/calibration commands, and fan speed and power
 - streams ESP32 messages to the browser over SSE (all except the fan controller's)
 - logs doses to a shared SQLite database and shows that history
 
@@ -22,7 +22,7 @@ It does four things:
   channels and motor scheduling.
 - **ESP32 sensor controller:** reads pH, EC, water temp, air temp/humidity
 - **ESP32 fan controller:** drives one fan and reports speed, tach state and runtime. grow-ui
-  only monitors it (read-only card on the Devices tab); it sends no fan commands.
+  controls it from the Climate tab and shows its health on the Devices tab.
 - **Mycodo (on the same Pi):** collects sensor readings for its dashboard and writes them
   to the shared database. Event-driven dosing from Mycodo is planned.
 
@@ -45,7 +45,8 @@ vanilla-JS single page (no framework), SQLite.
 - `devices.py` — in-memory health of the three ESP32s (heartbeats, sensor pass/fail, last
   batch, fan speed and tach state), judged against the `DEVICE_*` thresholds; feeds the
   Devices tab
-- `templates/index.html` — the whole UI (Pumps, Sensors, History, Devices tabs)
+- `fan.py` — fan command validation, publishing, and matching replies to requests
+- `templates/index.html` — the whole UI (Pumps, Sensors, Climate, History, Devices tabs)
 - `templates/login.html` — login form
 - `.env` — secrets and overrides (gitignored)
 
@@ -62,6 +63,7 @@ vanilla-JS single page (no framework), SQLite.
 | `GET /history` | Last 50 dosing events and sensor readings |
 | `GET /nutrients` | Level, size and low flag for every pump's container |
 | `POST /nutrients/<pump_id>` | Set a container's `capacity_ml`, `level_ml` and/or `color` (refill, correction or recolor) |
+| `POST /fan` | Fan `{power?, speed?}`; waits for the controller's reply and returns the result |
 | `GET /devices` | Live status of the pump, sensor and fan controllers, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
 
@@ -75,11 +77,12 @@ JSON only, every message has `"v": 1`, commands carry a `request_id` the firmwar
 | `esp32/pump/resp`, `esp32/pump/status` | subscribe |
 | `esp32/sensors/cmd` | publish |
 | `esp32/sensors/resp`, `esp32/sensors/status` | subscribe |
-| `esp32/fan/status` | subscribe (status only; `cmd` and `resp` are not used) |
+| `esp32/fan/cmd` | publish (`set_speed`, `set_power`, `get_status`; never retained) |
+| `esp32/fan/resp`, `esp32/fan/status` | subscribe |
 
 Every received message is forwarded to the browser unchanged, plus `_topic` and `_ts`,
-except fan messages. Those are recorded for the Devices tab and not broadcast, so they
-stay out of the pump log and the replay buffer.
+except fan messages. Those are recorded for the fan card and not broadcast, so they stay
+out of the pump log and the replay buffer; command results come back from `POST /fan`.
 
 Pump names: `calmag`, `micro`, `gro`, `bloom`, `phup`, `phdown`. Sensor names: `ph`, `ec`,
 `water_temp`, `air`. These come from the firmware; keep `SYSTEMS` in `config.py` aligned.
@@ -149,11 +152,12 @@ never raises: a failed write is silent.
 | `DELAY_GRO_SEC` | `90` | After Gro |
 | `DELAY_BLOOM_SEC` | `90` | After Bloom |
 | `NUTRIENT_DEFAULT_CAPACITY_ML` / `NUTRIENT_LOW_FRACTION` | `473.18` / `0.20` | Bottle size until set (16 oz), and the fraction at or below which a container shows LOW |
+| `FAN_MAX_SPEED` | `80` | Highest fan speed (%) the Climate tab will send (1-100) |
 | `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red. Also applied to fan readings, which arrive every 30 s |
 | `DEVICE_READING_WARN_SEC` / `_DOWN_SEC` | `90` / `180` | Devices tab: sensor reading age that flags amber / red |
 
 Topic names can also be overridden (`MQTT_CMD_TOPIC`, `SENSOR_STATUS_TOPIC`,
-`FAN_STATUS_TOPIC`, ...), but the defaults match the firmware.
+`FAN_CMD_TOPIC`, ...), but the defaults match the firmware.
 
 ## Deployment
 
@@ -190,8 +194,26 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
 9. **Multiple systems:** `SYSTEMS` in `config.py` maps nutrient roles to pump IDs. The
    selector appears only when more than one system is defined.
 10. **Secrets stay out of git.** `.env` holds broker and UI credentials.
-11. **Fan card:** "Off" means commanded off (`power` false or speed 0), not confirmed
-    stopped; what the fan does at 0% duty is unmeasured. `rpm` is `-1` when there is no tach
-    signal and is never shown. `stalled` and `no_signal` make the card amber; `idle` is
-    normal. Speed and tach are blanked while the controller reports `offline`. A retained
-    message never counts as proof the device is alive.
+11. **Fan card:** "Off" means commanded off (`power` false or speed 0); 0% duty stops this
+    fan (measured). `rpm` is `-1` when there is no tach signal and is never shown. RPM is
+    shown with a "≈" because the tach's pulses per revolution (4) are inferred, not
+    measured. `stalled` and `no_signal` make the card amber; `idle` is normal. Speed, duty
+    and tach are blanked while the controller reports `offline`. A retained message never
+    counts as proof the device is alive.
+12. **Fan control** (Climate tab, `POST /fan`, `fan.py`):
+    - Speed is capped at `FAN_MAX_SPEED` (default 80, the project's working ceiling) in the
+      route, not by the firmware, which accepts 100. Whole numbers only.
+    - "Run at N%" sends `set_speed` then `set_power` true, one at a time, each waiting for
+      its `fan_response` (matched by `request_id`, 5 s). "Stop" sends `set_power` false.
+      Commands are never retained.
+    - No reply to a command triggers a `get_status`, so the UI can say what the fan is
+      actually doing instead of guessing. Requests are serialized and spaced at least 2 s
+      apart, since a speed change takes about 5 s to settle.
+    - The controls are disabled while the controller is Down, Unknown or the broker is
+      unreachable, but stay enabled on a tach warning so a stalled fan can be stopped.
+    - After 2 minutes without the broker the firmware caps a running fan at speed 50 and
+      lifts the cap on reconnect. The card's "Applied duty" row shows it: duty far below
+      what the speed implies. It is not a fault.
+    - A manual command is final. Mycodo can also publish to `esp32/fan/cmd` and nothing
+      coordinates the two, so run at most one automatic controller.
+    - `set_config` is for tuning and is deliberately not exposed.

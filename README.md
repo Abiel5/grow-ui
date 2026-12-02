@@ -4,8 +4,8 @@ A lightweight web control panel for a hydroponic nutrient dosing system. It runs
 Flask app on a Raspberry Pi and is the day-to-day operator interface: mix nutrients,
 run pumps by hand, watch sensors, and review history.
 
-It talks to the pump and sensor ESP32 controllers over MQTT and streams their events live
-to the browser. It also watches a third, the fan controller, on the Devices tab.
+It talks to the pump, sensor and fan ESP32 controllers over MQTT and streams the pump and
+sensor events live to the browser.
 
 ## Features
 
@@ -14,6 +14,8 @@ to the browser. It also watches a third, the fan controller, on the Devices tab.
 - **Manual pumps** — run any pump directly, with a confirmation prompt for pH doses over 20 ml
 - **Sensors** — live pH, EC, water temperature, air temperature and humidity, with
   on-demand reads and raw Atlas calibration commands
+- **Climate** — run the fan at a chosen speed (capped at 80% by default) or stop it, with
+  its current speed, estimated RPM and tach state
 - **History** — dosing events and sensor readings from a shared SQLite database
 - **Devices** — a read-only live view of the three ESP32 controllers: online state, uptime,
   Wi-Fi signal, free memory, pump activity, per-sensor pass/fail, and fan speed, tach
@@ -79,7 +81,7 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
 ```
 browser ──HTTP──► Flask (app.py) ──MQTT──► ESP32 pump controller
    ▲                                       ESP32 sensor controller
-   │                                       ESP32 fan controller (status only)
+   │                                       ESP32 fan controller
    └──────SSE──── MQTT subscriptions ◄──────────────┘
 ```
 
@@ -87,6 +89,7 @@ browser ──HTTP──► Flask (app.py) ──MQTT──► ESP32 pump contro
 - `config.py` — `.env` loading, topics, stage recipes, pump maps, delays
 - `history.py` — SQLite reads and writes
 - `devices.py` — in-memory health of the three controllers, behind the Devices tab
+- `fan.py` — fan command validation and publishing, behind the Climate tab
 - `templates/index.html` — the whole single-page UI
 
 Dosing computes Cal-Mag as a flat rate per gallon (not scaled by strength) and Micro, Gro
@@ -107,6 +110,8 @@ of mixing delays and must survive a restart here.
 | `esp32/sensors/cmd` | publish |
 | `esp32/sensors/resp` | subscribe |
 | `esp32/sensors/status` | subscribe |
+| `esp32/fan/cmd` | publish |
+| `esp32/fan/resp` | subscribe |
 | `esp32/fan/status` | subscribe |
 
 ### History database

@@ -11,6 +11,7 @@ from config import (
     DEVICE_HEARTBEAT_WARN_SEC,
     DEVICE_READING_DOWN_SEC,
     DEVICE_READING_WARN_SEC,
+    FAN_RESP_TOPIC,
     FAN_STATUS_TOPIC,
     MQTT_RESP_TOPIC,
     MQTT_STATUS_TOPIC,
@@ -104,7 +105,7 @@ def _record_fan_reading(dev: dict, msg: dict, now: float) -> None:
     reading = {}
     if isinstance(msg.get("power"), bool):
         reading["power"] = msg["power"]
-    for key in ("target_speed", "rpm", "runtime_sec"):
+    for key in ("target_speed", "duty_pct", "rpm", "runtime_sec"):
         if number(key) is not None:
             reading[key] = number(key)
     if msg.get("tach") in FAN_TACH_STATES:
@@ -130,6 +131,12 @@ def record(topic: str, msg: dict, retained: bool = False, now: float | None = No
             # A retained reading would only be the broker's memory, not proof of life.
             if not retained:
                 _record_fan_reading(_state["fan"], msg, now)
+        elif topic == FAN_RESP_TOPIC and mtype == "fan_response":
+            # A successful set_speed, set_power or get_status carries the fan state, which is
+            # as current as a reading. An error reply, or a set_config reply, carries none.
+            result = msg.get("result")
+            if msg.get("ok") is True and isinstance(result, dict) and "power" in result and not retained:
+                _record_fan_reading(_state["fan"], result, now)
         elif topic == MQTT_RESP_TOPIC and mtype == "batch_event":
             pump = _state["pump"]
             pump["last_batch"] = {
@@ -212,6 +219,7 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
         # controller says it is gone rather than shown as if current.
         view["power"] = None if offline else reading.get("power")
         view["target_speed"] = None if offline else reading.get("target_speed")
+        view["duty_pct"] = None if offline else reading.get("duty_pct")
         rpm = reading.get("rpm")
         # The firmware sends -1 when there is no tach signal; it never leaves this module.
         view["rpm"] = None if offline or rpm is None or rpm < 0 else rpm

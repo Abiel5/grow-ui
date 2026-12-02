@@ -328,6 +328,30 @@
     .dev-sensor.ok   { border-color: #14532d; color: #4ade80; }
     .dev-sensor.fail { border-color: #7f1d1d; color: #f87171; }
 
+    /* ── Climate ── */
+    .climate-main {
+      max-width: 960px;
+      margin: 1.5rem auto;
+      padding: 0 1rem;
+    }
+    .climate-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1.2rem;
+      align-items: start;
+    }
+    .fan-ctl { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #374151; }
+    .fan-ctl-head { display: flex; justify-content: space-between; font-size: 0.85rem; color: #9ca3af; margin-bottom: 0.5rem; }
+    .fan-ctl-head b { color: #e5e7eb; font-variant-numeric: tabular-nums; }
+    .fan-ctl input[type=range] { width: 100%; accent-color: #38bdf8; }
+    .fan-ctl-scale { display: flex; justify-content: space-between; font-size: 0.7rem; color: #4b5563; }
+    .btn-stop { background: #991b1b; color: #fff; }
+    .btn-stop:not(:disabled):hover { background: #b91c1c; }
+    .fan-msg { min-height: 1.2em; margin-top: 0.7rem; font-size: 0.8rem; color: #9ca3af; }
+    .fan-msg.ok  { color: #4ade80; }
+    .fan-msg.err { color: #f87171; }
+    .fan-note { margin-top: 0.7rem; font-size: 0.78rem; color: #fbbf24; }
+
     /* ── Nutrient levels ── */
     .levels-card { grid-column: 1 / -1; }
     .levels-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
@@ -407,7 +431,10 @@
 
     @media (max-width: 680px) {
       .pumps-main, .sensors-main { grid-template-columns: 1fr; }
-      .devices-grid { grid-template-columns: 1fr; }
+      .devices-grid, .climate-grid { grid-template-columns: 1fr; }
+      /* Five tabs no longer fit at phone width: tighten them, and let the bar scroll by itself if still too wide. */
+      .tab-bar { padding: 0 0.5rem; overflow-x: auto; }
+      .tab-btn { padding: 0.65rem 0.55rem; font-size: 0.84rem; flex: none; }
     }
   </style>
 </head>
@@ -426,6 +453,7 @@
 <div class="tab-bar">
   <button class="tab-btn active" onclick="switchTab('pumps', this)">Pumps</button>
   <button class="tab-btn" onclick="switchTab('sensors', this)">Sensors</button>
+  <button class="tab-btn" onclick="switchTab('climate', this)">Climate</button>
   <button class="tab-btn" onclick="switchTab('history', this)">History</button>
   <button class="tab-btn" onclick="switchTab('devices', this)">Devices</button>
 </div>
@@ -682,6 +710,40 @@
   </div>
 </div>
 
+<!-- ── Climate tab ───────────────────────────────────────────────────────── -->
+<div id="climate-tab" class="tab-panel">
+  <div class="climate-main">
+    <div class="climate-grid">
+      <div class="card">
+        <div class="dev-head">
+          <div>
+            <div class="dev-name">Fan</div>
+            <div class="dev-id" id="fan-sub">esp32-fan-01</div>
+          </div>
+          <span class="dev-badge" id="fan-badge">—</span>
+        </div>
+        <div class="dev-reasons" id="fan-reasons" style="display:none"></div>
+        <div class="dev-row"><span class="k">Now</span><span class="v" id="fan-now">—</span></div>
+        <div class="dev-row"><span class="k">Tach</span><span class="v" id="fan-tach">—</span></div>
+        <div class="dev-row"><span class="k">Last reading</span><span class="v" id="fan-age">—</span></div>
+
+        <div class="fan-ctl">
+          <div class="fan-ctl-head"><span>Speed</span><b id="fan-speed-val">{{ [50, fan_max_speed] | min }}%</b></div>
+          <input type="range" id="fan-speed" min="1" max="{{ fan_max_speed }}" step="1"
+                 value="{{ [50, fan_max_speed] | min }}" oninput="onFanSlider()">
+          <div class="fan-ctl-scale"><span>1</span><span>{{ fan_max_speed }}</span></div>
+          <div class="actions">
+            <button class="btn-dose" id="fan-run-btn" onclick="fanRun()">Run at {{ [50, fan_max_speed] | min }}%</button>
+            <button class="btn-stop" id="fan-stop-btn" onclick="fanStop()">Stop</button>
+          </div>
+          <div class="fan-msg" id="fan-msg"></div>
+          <div class="fan-note" id="fan-note" style="display:none"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ── Devices tab ───────────────────────────────────────────────────────── -->
 <div id="devices-tab" class="tab-panel">
   <div class="devices-main">
@@ -705,7 +767,8 @@
     document.getElementById(name + '-tab').classList.add('active');
     if (name === 'history') loadHistory();
     devicesTabActive = (name === 'devices');
-    if (devicesTabActive) loadDevices();
+    climateTabActive = (name === 'climate');
+    if (devicesTabActive || climateTabActive) loadDevices();
   }
 
   // ── System selector ───────────────────────────────────────────────────────
@@ -1170,7 +1233,9 @@
   // /devices is polled every 5 s while the tab is open. Ages in the snapshot are
   // measured on the server, so between polls they are advanced by the time elapsed
   // locally, which keeps them correct whatever the browser clock says.
+  // The Climate tab's fan card reads the same /devices snapshot, so it polls the same way.
   let devicesTabActive = false;
+  let climateTabActive = false;
   let devSnap = null;
   let devFetchedAt = 0;
   let devFetchError = false;
@@ -1204,6 +1269,24 @@
 
   function devRow(label, value, cls) {
     return `<div class="dev-row"><span class="k">${label}</span><span class="v ${cls || ''}">${value}</span></div>`;
+  }
+
+  // Off means commanded off: power false, or a speed of 0 (duty is 0 either way).
+  // RPM comes from a tach configured at an inferred 4 pulses per revolution, so it is an estimate.
+  function fanActivity(d) {
+    if (d.power === false || (d.power === true && d.target_speed === 0)) return 'Off';
+    if (d.power !== true) return null;
+    const rpm = d.rpm == null ? 'RPM unknown' : d.rpm > 0 ? `≈${d.rpm} RPM` : '0 RPM';
+    return d.target_speed != null ? `${d.target_speed}% (${rpm})` : `On (${rpm})`;
+  }
+
+  function fanTach(d) {
+    return {
+      ok:        ['OK', ''],
+      idle:      ['Idle', ''],
+      stalled:   ['Stalled', 'fair'],
+      no_signal: ['No signal', 'fair'],
+    }[d.tach];
   }
 
   function renderDevice(d, elapsed) {
@@ -1266,24 +1349,13 @@
       rows += devRow('Last batch', lastBatch);
     } else if (d.id === 'fan') {
       rows += devRow('Firmware', d.fw ? esc(d.fw) : dim);
-      // Off means commanded off: power false, or a speed of 0 (duty is 0 either way).
-      let activity = dim;
-      if (d.power === false || (d.power === true && d.target_speed === 0)) {
-        activity = 'Off';
-      } else if (d.power === true) {
-        const rpm = d.rpm != null ? `${d.rpm} RPM` : 'RPM unknown';
-        activity = d.target_speed != null ? `${d.target_speed}% (${rpm})` : `On (${rpm})`;
-      }
-      rows += devRow('Activity', activity);
-      const tach = {
-        ok:        ['OK', ''],
-        idle:      ['Idle', ''],
-        stalled:   ['Stalled', 'fair'],
-        no_signal: ['No signal', 'fair'],
-      }[d.tach];
+      rows += devRow('Activity', fanActivity(d) || dim);
+      // Duty well below what the speed implies means the firmware's link-loss cap is active.
+      rows += devRow('Applied duty', d.duty_pct != null ? d.duty_pct.toFixed(1) + '%' : dim);
+      const tach = fanTach(d);
       rows += devRow('Tach', tach ? tach[0] : dim, tach ? tach[1] : '');
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
-      rows += devRow('Total runtime', d.runtime_sec != null ? fmtDur(d.runtime_sec) : dim);
+      rows += devRow('Total runtime', d.runtime_sec != null ? (d.runtime_sec / 3600).toFixed(1) + ' h' : dim);
     } else if (d.id === 'sensor') {
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
       const dots = (d.sensors || []).map(s => {
@@ -1319,14 +1391,134 @@
     } else {
       banner.style.display = 'none';
     }
-    if (!devSnap) return;
+    if (!devSnap) { renderFan(); return; }
     // After a failed poll the ages stop advancing, so the stale data is not mistaken for live.
     const elapsed = devFetchError ? 0 : (Date.now() - devFetchedAt) / 1000;
     grid.innerHTML = devSnap.devices.map(d => renderDevice(d, elapsed)).join('');
+    renderFan(elapsed);
   }
 
-  setInterval(() => { if (devicesTabActive) loadDevices(); }, 5000);
-  setInterval(() => { if (devicesTabActive && !devFetchError) renderDevices(); }, 1000);
+  // ── Fan control (Climate tab) ─────────────────────────────────────────────
+  const FAN_MAX = {{ fan_max_speed | tojson }};
+  let fanBusy = false;
+  let fanSliderDirty = false;   // the operator moved the slider, so stop following the fan's speed
+
+  function fanSpeedValue() { return parseInt(document.getElementById('fan-speed').value, 10); }
+
+  function onFanSlider() {
+    fanSliderDirty = true;
+    syncFanSlider();
+  }
+
+  function syncFanSlider() {
+    const v = fanSpeedValue();
+    document.getElementById('fan-speed-val').textContent = v + '%';
+    document.getElementById('fan-run-btn').textContent = `Run at ${v}%`;
+  }
+
+  let fanMsgTimer = null;
+  function setFanMsg(text, cls) {
+    const el = document.getElementById('fan-msg');
+    el.textContent = text;
+    el.className = 'fan-msg' + (cls ? ' ' + cls : '');
+    // A result describes the moment of the command, so it should not linger and be read later.
+    clearTimeout(fanMsgTimer);
+    if (cls) fanMsgTimer = setTimeout(() => setFanMsg('', ''), 20000);
+  }
+
+  function renderFan(elapsed) {
+    elapsed = elapsed || 0;
+    const d = devSnap && devSnap.devices.find(x => x.id === 'fan');
+    const badge = document.getElementById('fan-badge');
+    const reasons = document.getElementById('fan-reasons');
+    const labels = {ok: 'OK', warn: 'Warning', down: 'Down', unknown: 'Unknown'};
+    const dim = '—';
+
+    document.getElementById('fan-sub').textContent = (d && d.controller_id) || 'not seen yet';
+    badge.textContent = d ? (labels[d.status] || d.status) : dim;
+    badge.className = 'dev-badge' + (d ? ' ' + d.status : '');
+    const why = d ? (d.reasons || []).join('\n') : '';
+    reasons.textContent = why;
+    reasons.className = 'dev-reasons' + (d ? ' ' + d.status : '');
+    reasons.style.display = why ? 'block' : 'none';
+
+    document.getElementById('fan-now').textContent = (d && fanActivity(d)) || dim;
+    const tach = d && fanTach(d);
+    const tachEl = document.getElementById('fan-tach');
+    tachEl.textContent = tach ? tach[0] : dim;
+    tachEl.className = 'v' + (tach && tach[1] ? ' ' + tach[1] : '');
+    document.getElementById('fan-age').textContent =
+      d && d.reading_age_sec != null ? fmtDur(d.reading_age_sec + elapsed) + ' ago' : dim;
+
+    // Follow the fan's commanded speed until the operator touches the slider.
+    if (!fanSliderDirty && d && d.target_speed != null && d.target_speed >= 1) {
+      document.getElementById('fan-speed').value = Math.min(d.target_speed, FAN_MAX);
+      syncFanSlider();
+    }
+
+    // Commands only make sense while the controller is answering. A warning (such as a
+    // stalled tach) still allows them, since stopping the fan is the useful response.
+    let blocked = null;
+    if (devFetchError) blocked = 'Cannot reach grow-ui.';
+    else if (!devSnap) blocked = 'Loading…';
+    else if (!devSnap.mqtt_connected) blocked = 'grow-ui is not connected to the broker.';
+    else if (!d || d.status === 'unknown') blocked = 'Waiting for the fan controller to report.';
+    else if (d.status === 'down') {
+      blocked = 'The fan controller is not responding. If it lost power the fan is stopped; ' +
+                'if it only lost Wi-Fi or the broker, the fan may still be running, capped at 50%.';
+    }
+    const note = document.getElementById('fan-note');
+    note.textContent = blocked || '';
+    note.style.display = blocked ? 'block' : 'none';
+    for (const id of ['fan-run-btn', 'fan-stop-btn', 'fan-speed']) {
+      document.getElementById(id).disabled = !!blocked || fanBusy;
+    }
+  }
+
+  function describeFanState(s) {
+    if (!s) return null;
+    if (s.power === false || s.target_speed === 0) return 'stopped';
+    return s.target_speed != null ? `running at ${s.target_speed}%` : 'running';
+  }
+
+  async function sendFan(body) {
+    if (fanBusy) return;
+    fanBusy = true;
+    setFanMsg('Sending…', '');
+    renderFan();
+    try {
+      const resp = await fetch('/fan', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+      });
+      const j = await resp.json();
+      if (!resp.ok) {
+        setFanMsg(j.error || 'Request failed.', 'err');
+      } else if (j.ok) {
+        const what = describeFanState(j.state);
+        setFanMsg(what ? `Fan accepted it and is ${what}.` + (what === 'stopped' ? '' : ' It takes a few seconds to settle.') : 'Fan accepted it.', 'ok');
+        fanSliderDirty = false;
+      } else if (j.error === 'no_reply') {
+        const what = describeFanState(j.state);
+        setFanMsg(what
+          ? `No reply to the command. The fan reports it is ${what}.`
+          : 'No reply from the fan controller. The command may not have arrived.', 'err');
+      } else if (j.error === 'not_connected') {
+        setFanMsg('Could not send: grow-ui is not connected to the broker.', 'err');
+      } else {
+        setFanMsg(`Fan rejected it: ${j.error}${j.message ? ' (' + j.message + ')' : ''}.`, 'err');
+      }
+    } catch (e) {
+      setFanMsg('Cannot reach grow-ui.', 'err');
+    }
+    fanBusy = false;
+    await loadDevices();
+  }
+
+  function fanRun()  { sendFan({power: true, speed: fanSpeedValue()}); }
+  function fanStop() { sendFan({power: false}); }
+
+  setInterval(() => { if (devicesTabActive || climateTabActive) loadDevices(); }, 5000);
+  setInterval(() => { if ((devicesTabActive || climateTabActive) && !devFetchError) renderDevices(); }, 1000);
 
   // ── SSE stream ────────────────────────────────────────────────────────────
   const evtSource = new EventSource('/stream');

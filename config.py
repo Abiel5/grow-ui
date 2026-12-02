@@ -18,8 +18,13 @@ SENSOR_CMD_TOPIC    = os.environ.get("SENSOR_CMD_TOPIC",    "esp32/sensors/cmd")
 SENSOR_RESP_TOPIC   = os.environ.get("SENSOR_RESP_TOPIC",   "esp32/sensors/resp")
 SENSOR_STATUS_TOPIC = os.environ.get("SENSOR_STATUS_TOPIC", "esp32/sensors/status")
 
-# Fan controller: only its status topic is read (readings and heartbeat).
+FAN_CMD_TOPIC    = os.environ.get("FAN_CMD_TOPIC",    "esp32/fan/cmd")
+FAN_RESP_TOPIC   = os.environ.get("FAN_RESP_TOPIC",   "esp32/fan/resp")
 FAN_STATUS_TOPIC = os.environ.get("FAN_STATUS_TOPIC", "esp32/fan/status")
+
+# Highest speed (%) the Climate tab will send. The firmware accepts 100; 80 is the
+# project's working ceiling (about 2,300 RPM), enforced here and not by the firmware.
+FAN_MAX_SPEED = max(1, min(100, int(os.environ.get("FAN_MAX_SPEED", "80"))))
 
 # Devices tab: how long without a message before a controller is flagged.
 # Heartbeats arrive every 30 s and sensor readings every 60 s. Fan readings also arrive

@@ -12,6 +12,7 @@ import secrets
 from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, url_for
 
 import devices
+import fan
 import nutrients
 from history import log_dosing_event, parse_dose_ml, query_history
 
@@ -22,6 +23,8 @@ from config import (
     DELAY_CALMAG_SEC,
     DELAY_GRO_SEC,
     DELAY_MICRO_SEC,
+    FAN_MAX_SPEED,
+    FAN_RESP_TOPIC,
     FAN_STATUS_TOPIC,
     MQTT_CMD_TOPIC,
     MQTT_HOST,
@@ -105,6 +108,7 @@ def _on_connect(client, userdata, connect_flags, reason_code, properties):
         client.subscribe(SENSOR_RESP_TOPIC)
         client.subscribe(SENSOR_STATUS_TOPIC)
         client.subscribe(FAN_STATUS_TOPIC)
+        client.subscribe(FAN_RESP_TOPIC)
         broadcast({"type": "ui_event", "state": "mqtt_connected", "ts": _ts()})
 
 
@@ -129,10 +133,13 @@ def _on_message(client, userdata, msg):
         devices.record(msg.topic, payload, retained=bool(msg.retain))
     except Exception:
         pass  # device tracking must never block the live event stream
-    if msg.topic == FAN_STATUS_TOPIC:
-        # Only the Devices tab uses fan messages, and it polls /devices. Broadcasting them
-        # would put them in the pump log and, every 30 s, push batch events out of the
-        # replay buffer.
+    if msg.topic in (FAN_STATUS_TOPIC, FAN_RESP_TOPIC):
+        # The fan card polls /devices and /fan returns the command result, so nothing needs
+        # these live. Broadcasting them would put them in the pump log and, every 30 s,
+        # push batch events out of the replay buffer. The state is recorded above, before
+        # the waiting command is woken, so a refetch after its reply sees the new state.
+        if msg.topic == FAN_RESP_TOPIC:
+            fan.on_response(payload)
         return
     if msg.topic == MQTT_RESP_TOPIC:
         # Counted before the broadcast so a browser that refetches on this event sees it.
@@ -275,6 +282,7 @@ def index():
         stages=STAGE_LABELS,
         default_strength=DEFAULT_STRENGTH,
         pumps=pumps,
+        fan_max_speed=FAN_MAX_SPEED,
         delays={
             "calmag": DELAY_CALMAG_SEC,
             "micro":  DELAY_MICRO_SEC,
@@ -376,6 +384,25 @@ def nutrients_set(pump_id):
 @login_required
 def devices_status():
     return jsonify(devices.snapshot(_mqtt_connected))
+
+
+def _fan_publish(topic: str, payload: str) -> bool:
+    # Never retained: a retained command would replay on every reconnect and override the
+    # state the controller restored.
+    return _mqtt.publish(topic, payload, qos=0, retain=False).rc == mqtt.MQTT_ERR_SUCCESS
+
+
+@app.route("/fan", methods=["POST"])
+@login_required
+def fan_command():
+    try:
+        power, speed = fan.parse(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not _mqtt_connected:
+        return jsonify({"error": "grow-ui is not connected to the broker"}), 503
+    # Waits for the controller's reply (about 5 s at most per step), so the browser gets the result.
+    return jsonify(fan.send(_fan_publish, power, speed))
 
 
 @app.route("/abort", methods=["POST"])
