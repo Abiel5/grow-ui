@@ -209,6 +209,9 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
     - No reply to a command triggers a `get_status`, so the UI can say what the fan is
       actually doing instead of guessing. Requests are serialized and spaced at least 2 s
       apart, since a speed change takes about 5 s to settle.
+    - The slider starts at what the fan is set to: its speed while running, Off (0) while
+      stopped or before the fan has reported. It follows the fan until touched. "Run" is
+      disabled at 0.
     - The controls are disabled while the controller is Down, Unknown or the broker is
       unreachable, but stay enabled on a tach warning so a stalled fan can be stopped.
     - After 2 minutes without the broker the firmware caps a running fan at speed 50 and

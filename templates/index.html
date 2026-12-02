@@ -728,12 +728,12 @@
         <div class="dev-row"><span class="k">Last reading</span><span class="v" id="fan-age">—</span></div>
 
         <div class="fan-ctl">
-          <div class="fan-ctl-head"><span>Speed</span><b id="fan-speed-val">{{ [50, fan_max_speed] | min }}%</b></div>
-          <input type="range" id="fan-speed" min="1" max="{{ fan_max_speed }}" step="1"
-                 value="{{ [50, fan_max_speed] | min }}" oninput="onFanSlider()">
-          <div class="fan-ctl-scale"><span>1</span><span>{{ fan_max_speed }}</span></div>
+          <div class="fan-ctl-head"><span>Speed</span><b id="fan-speed-val">Off</b></div>
+          <input type="range" id="fan-speed" min="0" max="{{ fan_max_speed }}" step="1"
+                 value="0" oninput="onFanSlider()">
+          <div class="fan-ctl-scale"><span>Off</span><span>{{ fan_max_speed }}</span></div>
           <div class="actions">
-            <button class="btn-dose" id="fan-run-btn" onclick="fanRun()">Run at {{ [50, fan_max_speed] | min }}%</button>
+            <button class="btn-dose" id="fan-run-btn" onclick="fanRun()" disabled>Run</button>
             <button class="btn-stop" id="fan-stop-btn" onclick="fanStop()">Stop</button>
           </div>
           <div class="fan-msg" id="fan-msg"></div>
@@ -1412,8 +1412,8 @@
 
   function syncFanSlider() {
     const v = fanSpeedValue();
-    document.getElementById('fan-speed-val').textContent = v + '%';
-    document.getElementById('fan-run-btn').textContent = `Run at ${v}%`;
+    document.getElementById('fan-speed-val').textContent = v === 0 ? 'Off' : v + '%';
+    document.getElementById('fan-run-btn').textContent = v === 0 ? 'Run' : `Run at ${v}%`;
   }
 
   let fanMsgTimer = null;
@@ -1450,9 +1450,12 @@
     document.getElementById('fan-age').textContent =
       d && d.reading_age_sec != null ? fmtDur(d.reading_age_sec + elapsed) + ' ago' : dim;
 
-    // Follow the fan's commanded speed until the operator touches the slider.
-    if (!fanSliderDirty && d && d.target_speed != null && d.target_speed >= 1) {
-      document.getElementById('fan-speed').value = Math.min(d.target_speed, FAN_MAX);
+    // Start at what the fan is set to: its speed while running, Off while stopped. It keeps
+    // following the fan until the operator touches the slider, and stays at Off (0) until
+    // the fan has reported.
+    if (!fanSliderDirty && d && d.power != null) {
+      const running = d.power === true && d.target_speed != null && d.target_speed >= 1;
+      document.getElementById('fan-speed').value = running ? Math.min(d.target_speed, FAN_MAX) : 0;
       syncFanSlider();
     }
 
@@ -1473,6 +1476,8 @@
     for (const id of ['fan-run-btn', 'fan-stop-btn', 'fan-speed']) {
       document.getElementById(id).disabled = !!blocked || fanBusy;
     }
+    // Nothing to run at speed 0; Stop is how the fan is switched off.
+    if (fanSpeedValue() === 0) document.getElementById('fan-run-btn').disabled = true;
   }
 
   function describeFanState(s) {
