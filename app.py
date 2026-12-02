@@ -22,6 +22,7 @@ from config import (
     DELAY_CALMAG_SEC,
     DELAY_GRO_SEC,
     DELAY_MICRO_SEC,
+    FAN_STATUS_TOPIC,
     MQTT_CMD_TOPIC,
     MQTT_HOST,
     MQTT_PASS,
@@ -103,6 +104,7 @@ def _on_connect(client, userdata, connect_flags, reason_code, properties):
         client.subscribe(MQTT_STATUS_TOPIC)
         client.subscribe(SENSOR_RESP_TOPIC)
         client.subscribe(SENSOR_STATUS_TOPIC)
+        client.subscribe(FAN_STATUS_TOPIC)
         broadcast({"type": "ui_event", "state": "mqtt_connected", "ts": _ts()})
 
 
@@ -127,11 +129,17 @@ def _on_message(client, userdata, msg):
         devices.record(msg.topic, payload, retained=bool(msg.retain))
     except Exception:
         pass  # device tracking must never block the live event stream
+    if msg.topic == FAN_STATUS_TOPIC:
+        # Only the Devices tab uses fan messages, and it polls /devices. Broadcasting them
+        # would put them in the pump log and, every 30 s, push batch events out of the
+        # replay buffer.
+        return
     if msg.topic == MQTT_RESP_TOPIC:
         # Counted before the broadcast so a browser that refetches on this event sees it.
         nutrients.record_pump_event(payload)
-    # Heartbeats are kept out of the replay buffer: two controllers send one every 30 s,
-    # which would push batch events out of the last 100 within half an hour.
+    # Heartbeats are kept out of the replay buffer: the pump and sensor controllers each
+    # send one every 30 s, which would push batch events out of the last 100 within half
+    # an hour.
     broadcast(payload, replay=payload.get("type") != "controller_status")
 
 

@@ -12,7 +12,7 @@ It does four things:
 - computes nutrient doses from gallons, growth stage and strength, and publishes them as
   one `batch` to the pump ESP32 over MQTT
 - sends manual pump commands and sensor read/calibration commands
-- streams every ESP32 message to the browser over SSE
+- streams ESP32 messages to the browser over SSE (all except the fan controller's)
 - logs doses to a shared SQLite database and shows that history
 
 ## Where it sits
@@ -21,6 +21,8 @@ It does four things:
 - **ESP32 pump controller:** executes batches, reports events. Owns I2C addresses, PROFET
   channels and motor scheduling.
 - **ESP32 sensor controller:** reads pH, EC, water temp, air temp/humidity
+- **ESP32 fan controller:** drives one fan and reports speed, tach state and runtime. grow-ui
+  only monitors it (read-only card on the Devices tab); it sends no fan commands.
 - **Mycodo (on the same Pi):** collects sensor readings for its dashboard and writes them
   to the shared database. Event-driven dosing from Mycodo is planned.
 
@@ -40,8 +42,9 @@ vanilla-JS single page (no framework), SQLite.
 - `history.py` — SQLite writes for `dosing_events`, reads for the History tab
 - `nutrients.py` — container sizes and levels for the Nutrient Levels card, and the
   usage counted from the pump's completion events
-- `devices.py` — in-memory health of the two ESP32s (heartbeats, sensor pass/fail, last
-  batch), judged against the `DEVICE_*` thresholds; feeds the Devices tab
+- `devices.py` — in-memory health of the three ESP32s (heartbeats, sensor pass/fail, last
+  batch, fan speed and tach state), judged against the `DEVICE_*` thresholds; feeds the
+  Devices tab
 - `templates/index.html` — the whole UI (Pumps, Sensors, History, Devices tabs)
 - `templates/login.html` — login form
 - `.env` — secrets and overrides (gitignored)
@@ -59,7 +62,7 @@ vanilla-JS single page (no framework), SQLite.
 | `GET /history` | Last 50 dosing events and sensor readings |
 | `GET /nutrients` | Level, size and low flag for every pump's container |
 | `POST /nutrients/<pump_id>` | Set a container's `capacity_ml`, `level_ml` and/or `color` (refill, correction or recolor) |
-| `GET /devices` | Live status of both controllers, with ages measured on the server |
+| `GET /devices` | Live status of the pump, sensor and fan controllers, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
 
 ## MQTT
@@ -72,8 +75,11 @@ JSON only, every message has `"v": 1`, commands carry a `request_id` the firmwar
 | `esp32/pump/resp`, `esp32/pump/status` | subscribe |
 | `esp32/sensors/cmd` | publish |
 | `esp32/sensors/resp`, `esp32/sensors/status` | subscribe |
+| `esp32/fan/status` | subscribe (status only; `cmd` and `resp` are not used) |
 
-Every received message is forwarded to the browser unchanged, plus `_topic` and `_ts`.
+Every received message is forwarded to the browser unchanged, plus `_topic` and `_ts`,
+except fan messages. Those are recorded for the Devices tab and not broadcast, so they
+stay out of the pump log and the replay buffer.
 
 Pump names: `calmag`, `micro`, `gro`, `bloom`, `phup`, `phdown`. Sensor names: `ph`, `ec`,
 `water_temp`, `air`. These come from the firmware; keep `SYSTEMS` in `config.py` aligned.
@@ -143,11 +149,11 @@ never raises: a failed write is silent.
 | `DELAY_GRO_SEC` | `90` | After Gro |
 | `DELAY_BLOOM_SEC` | `90` | After Bloom |
 | `NUTRIENT_DEFAULT_CAPACITY_ML` / `NUTRIENT_LOW_FRACTION` | `473.18` / `0.20` | Bottle size until set (16 oz), and the fraction at or below which a container shows LOW |
-| `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red |
+| `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red. Also applied to fan readings, which arrive every 30 s |
 | `DEVICE_READING_WARN_SEC` / `_DOWN_SEC` | `90` / `180` | Devices tab: sensor reading age that flags amber / red |
 
-Topic names can also be overridden (`MQTT_CMD_TOPIC`, `SENSOR_STATUS_TOPIC`, ...), but the
-defaults match the firmware.
+Topic names can also be overridden (`MQTT_CMD_TOPIC`, `SENSOR_STATUS_TOPIC`,
+`FAN_STATUS_TOPIC`, ...), but the defaults match the firmware.
 
 ## Deployment
 
@@ -177,9 +183,15 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
    of the nutrient batch.
 7. **SSE buffer:** the last 100 events are replayed to new connections so a refresh
    mid-batch keeps context. The buffer is in memory only and is lost on restart.
-   `controller_status` heartbeats are deliberately not buffered: two controllers send one
-   every 30 s and would push batch events out within half an hour.
+   `controller_status` heartbeats are deliberately not buffered: the pump and sensor
+   controllers each send one every 30 s and would push batch events out within half an
+   hour. Fan messages are not broadcast at all (see MQTT above).
 8. **paho-mqtt 2.x:** callbacks use the v2 signatures. v1-style callbacks fail silently.
 9. **Multiple systems:** `SYSTEMS` in `config.py` maps nutrient roles to pump IDs. The
    selector appears only when more than one system is defined.
 10. **Secrets stay out of git.** `.env` holds broker and UI credentials.
+11. **Fan card:** "Off" means commanded off (`power` false or speed 0), not confirmed
+    stopped; what the fan does at 0% duty is unmeasured. `rpm` is `-1` when there is no tach
+    signal and is never shown. `stalled` and `no_signal` make the card amber; `idle` is
+    normal. Speed and tach are blanked while the controller reports `offline`. A retained
+    message never counts as proof the device is alive.

@@ -18,8 +18,12 @@ SENSOR_CMD_TOPIC    = os.environ.get("SENSOR_CMD_TOPIC",    "esp32/sensors/cmd")
 SENSOR_RESP_TOPIC   = os.environ.get("SENSOR_RESP_TOPIC",   "esp32/sensors/resp")
 SENSOR_STATUS_TOPIC = os.environ.get("SENSOR_STATUS_TOPIC", "esp32/sensors/status")
 
+# Fan controller: only its status topic is read (readings and heartbeat).
+FAN_STATUS_TOPIC = os.environ.get("FAN_STATUS_TOPIC", "esp32/fan/status")
+
 # Devices tab: how long without a message before a controller is flagged.
-# Heartbeats arrive every 30 s and sensor readings every 60 s.
+# Heartbeats arrive every 30 s and sensor readings every 60 s. Fan readings also arrive
+# every 30 s, so they are judged by the heartbeat thresholds.
 DEVICE_HEARTBEAT_WARN_SEC = int(os.environ.get("DEVICE_HEARTBEAT_WARN_SEC", "45"))
 DEVICE_HEARTBEAT_DOWN_SEC = int(os.environ.get("DEVICE_HEARTBEAT_DOWN_SEC", "90"))
 DEVICE_READING_WARN_SEC   = int(os.environ.get("DEVICE_READING_WARN_SEC",   "90"))

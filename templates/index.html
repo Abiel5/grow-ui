@@ -1264,7 +1264,27 @@
         ? `${esc(b.state)}${b.reason ? ' (' + esc(b.reason) + ')' : ''}, ${ago(b.age_sec)}`
         : dim;
       rows += devRow('Last batch', lastBatch);
-    } else {
+    } else if (d.id === 'fan') {
+      rows += devRow('Firmware', d.fw ? esc(d.fw) : dim);
+      // Off means commanded off: power false, or a speed of 0 (duty is 0 either way).
+      let activity = dim;
+      if (d.power === false || (d.power === true && d.target_speed === 0)) {
+        activity = 'Off';
+      } else if (d.power === true) {
+        const rpm = d.rpm != null ? `${d.rpm} RPM` : 'RPM unknown';
+        activity = d.target_speed != null ? `${d.target_speed}% (${rpm})` : `On (${rpm})`;
+      }
+      rows += devRow('Activity', activity);
+      const tach = {
+        ok:        ['OK', ''],
+        idle:      ['Idle', ''],
+        stalled:   ['Stalled', 'fair'],
+        no_signal: ['No signal', 'fair'],
+      }[d.tach];
+      rows += devRow('Tach', tach ? tach[0] : dim, tach ? tach[1] : '');
+      rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
+      rows += devRow('Total runtime', d.runtime_sec != null ? fmtDur(d.runtime_sec) : dim);
+    } else if (d.id === 'sensor') {
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
       const dots = (d.sensors || []).map(s => {
         const cls = s.ok === true ? 'ok' : s.ok === false ? 'fail' : '';

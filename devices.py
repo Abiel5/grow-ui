@@ -1,4 +1,4 @@
-"""Live health of the two ESP32 controllers, kept in memory.
+"""Live health of the three ESP32 controllers (pump, sensor, fan), kept in memory.
 
 Fed from the MQTT callback, read by the /devices route. Nothing is stored: after a
 restart the state refills from the next heartbeat (at most 30 s).
@@ -11,12 +11,19 @@ from config import (
     DEVICE_HEARTBEAT_WARN_SEC,
     DEVICE_READING_DOWN_SEC,
     DEVICE_READING_WARN_SEC,
+    FAN_STATUS_TOPIC,
     MQTT_RESP_TOPIC,
     MQTT_STATUS_TOPIC,
     SENSOR_STATUS_TOPIC,
 )
 
 SENSOR_IDS = ("ph", "ec", "water_temp", "air")
+FAN_TACH_STATES = ("ok", "idle", "stalled", "no_signal")
+# The controller cannot tell a stopped motor from a loose tach wire, so the text names both.
+FAN_TACH_REASONS = {
+    "stalled": "Tach pulses stopped while the fan is driven (check fan and tach wire)",
+    "no_signal": "No tach pulses since boot while the fan is driven (check fan and tach wire)",
+}
 
 _lock = threading.Lock()
 _started_at = time.time()
@@ -31,9 +38,14 @@ _state = {
         "seen_at": None, "heartbeat": {}, "reading_at": None,
         "sensors": {sid: {"ok": None, "last_ok_at": None} for sid in SENSOR_IDS},
     },
+    "fan": {
+        "controller_id": None, "ip": None, "state": None,
+        "seen_at": None, "heartbeat": {}, "fw": None,
+        "reading_at": None, "reading": {},
+    },
 }
 
-_NAMES = {"pump": "Pump controller", "sensor": "Sensor controller"}
+_NAMES = {"pump": "Pump controller", "sensor": "Sensor controller", "fan": "Fan controller"}
 _LEVEL = {"ok": 0, "unknown": 1, "warn": 2, "down": 3}
 
 
@@ -50,6 +62,10 @@ def _record_heartbeat(dev: dict, msg: dict, now: float, retained: bool) -> None:
         if state == "offline":
             dev["state"] = state
         return
+    # Only the alive heartbeat carries the firmware version, so it is kept apart from the
+    # per-heartbeat fields that online/ready/offline would reset.
+    if isinstance(msg.get("fw"), str) and msg["fw"]:
+        dev["fw"] = msg["fw"]
     dev["state"] = state
     dev["seen_at"] = now
     dev["heartbeat"] = {
@@ -80,6 +96,23 @@ def _record_sensor_reading(dev: dict, msg: dict, now: float) -> None:
             entry["last_ok_at"] = now
 
 
+def _record_fan_reading(dev: dict, msg: dict, now: float) -> None:
+    def number(key):
+        v = msg.get(key)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    reading = {}
+    if isinstance(msg.get("power"), bool):
+        reading["power"] = msg["power"]
+    for key in ("target_speed", "rpm", "runtime_sec"):
+        if number(key) is not None:
+            reading[key] = number(key)
+    if msg.get("tach") in FAN_TACH_STATES:
+        reading["tach"] = msg["tach"]
+    dev["reading_at"] = now
+    dev["reading"] = reading
+
+
 def record(topic: str, msg: dict, retained: bool = False, now: float | None = None) -> None:
     """Update device state from one decoded MQTT message."""
     now = time.time() if now is None else now
@@ -91,6 +124,12 @@ def record(topic: str, msg: dict, retained: bool = False, now: float | None = No
             _record_heartbeat(_state["sensor"], msg, now, retained)
         elif topic == SENSOR_STATUS_TOPIC and mtype == "sensor_reading":
             _record_sensor_reading(_state["sensor"], msg, now)
+        elif topic == FAN_STATUS_TOPIC and mtype == "controller_status":
+            _record_heartbeat(_state["fan"], msg, now, retained)
+        elif topic == FAN_STATUS_TOPIC and mtype == "fan_reading":
+            # A retained reading would only be the broker's memory, not proof of life.
+            if not retained:
+                _record_fan_reading(_state["fan"], msg, now)
         elif topic == MQTT_RESP_TOPIC and mtype == "batch_event":
             pump = _state["pump"]
             pump["last_batch"] = {
@@ -163,7 +202,26 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
         view["motor_busy"] = hb.get("motor_busy")
         batch = dev["last_batch"]
         view["last_batch"] = None if batch is None else dict(batch, age_sec=now - batch["at"])
-    else:
+    elif kind == "fan":
+        offline = dev["state"] == "offline"
+        reading = dev["reading"]
+        view["fw"] = dev["fw"]
+        view["reading_age_sec"] = None if dev["reading_at"] is None else now - dev["reading_at"]
+        view["runtime_sec"] = reading.get("runtime_sec")
+        # Speed and tach describe what the fan was doing, so they are blanked once the
+        # controller says it is gone rather than shown as if current.
+        view["power"] = None if offline else reading.get("power")
+        view["target_speed"] = None if offline else reading.get("target_speed")
+        rpm = reading.get("rpm")
+        # The firmware sends -1 when there is no tach signal; it never leaves this module.
+        view["rpm"] = None if offline or rpm is None or rpm < 0 else rpm
+        view["tach"] = None if offline else reading.get("tach")
+        # Readings arrive every 30 s, like heartbeats, so the heartbeat thresholds apply.
+        checks.append(_clock(dev["reading_at"], now, DEVICE_HEARTBEAT_WARN_SEC,
+                             DEVICE_HEARTBEAT_DOWN_SEC, "fan reading"))
+        if not offline and view["tach"] in FAN_TACH_REASONS:
+            checks.append(("warn", FAN_TACH_REASONS[view["tach"]]))
+    elif kind == "sensor":
         view["reading_age_sec"] = None if dev["reading_at"] is None else now - dev["reading_at"]
         checks.append(_clock(dev["reading_at"], now, DEVICE_READING_WARN_SEC,
                              DEVICE_READING_DOWN_SEC, "sensor reading"))
@@ -195,5 +253,5 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
 def snapshot(mqtt_connected: bool, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     with _lock:
-        devices = [_device_view(kind, _state[kind], mqtt_connected, now) for kind in ("pump", "sensor")]
+        devices = [_device_view(kind, _state[kind], mqtt_connected, now) for kind in ("pump", "sensor", "fan")]
     return {"now": now, "mqtt_connected": mqtt_connected, "devices": devices}
