@@ -1,4 +1,4 @@
-"""Live health of the three ESP32 controllers (pump, sensor, fan), kept in memory.
+"""Live health of the four ESP32 controllers (pump, sensor, fan, humidifier), kept in memory.
 
 Fed from the MQTT callback, read by the /devices route. Nothing is stored: after a
 restart the state refills from the next heartbeat (at most 30 s).
@@ -13,6 +13,8 @@ from config import (
     DEVICE_READING_WARN_SEC,
     FAN_RESP_TOPIC,
     FAN_STATUS_TOPIC,
+    HUMIDIFIER_RESP_TOPIC,
+    HUMIDIFIER_STATUS_TOPIC,
     MQTT_RESP_TOPIC,
     MQTT_STATUS_TOPIC,
     SENSOR_STATUS_TOPIC,
@@ -25,6 +27,13 @@ FAN_TACH_REASONS = {
     "stalled": "Tach pulses stopped while the fan is driven (check fan and tach wire)",
     "no_signal": "No tach pulses since boot while the fan is driven (check fan and tach wire)",
 }
+
+HUMIDIFIER_MODES = ("auto", "manual", "sleep", "unknown")
+HUMIDIFIER_MCU_STATES = ("waiting", "ok", "lost")
+HUMIDIFIER_FLAGS = ("power", "mist_active", "target_stop_active", "water_empty",
+                    "tank_removed", "link_shutoff")
+HUMIDIFIER_NUMBERS = ("mist_level", "output_level", "humidity", "temp", "target_humidity",
+                      "error_code", "state_age_sec")
 
 _lock = threading.Lock()
 _started_at = time.time()
@@ -44,9 +53,15 @@ _state = {
         "seen_at": None, "heartbeat": {}, "fw": None,
         "reading_at": None, "reading": {},
     },
+    "humidifier": {
+        "controller_id": None, "ip": None, "state": None,
+        "seen_at": None, "heartbeat": {}, "fw": None,
+        "reading_at": None, "reading": {},
+    },
 }
 
-_NAMES = {"pump": "Pump controller", "sensor": "Sensor controller", "fan": "Fan controller"}
+_NAMES = {"pump": "Pump controller", "sensor": "Sensor controller", "fan": "Fan controller",
+          "humidifier": "Humidifier controller"}
 _LEVEL = {"ok": 0, "unknown": 1, "warn": 2, "down": 3}
 
 
@@ -114,6 +129,24 @@ def _record_fan_reading(dev: dict, msg: dict, now: float) -> None:
     dev["reading"] = reading
 
 
+def _record_humidifier_reading(dev: dict, msg: dict, now: float) -> None:
+    # Replaced as a whole: while the appliance has not been heard from, a reading carries
+    # only mcu_link and link_shutoff, and older values must not linger beside them.
+    reading = {}
+    for key in HUMIDIFIER_FLAGS:
+        if isinstance(msg.get(key), bool):
+            reading[key] = msg[key]
+    for key in HUMIDIFIER_NUMBERS:
+        if isinstance(msg.get(key), (int, float)) and not isinstance(msg.get(key), bool):
+            reading[key] = msg[key]
+    if msg.get("mode") in HUMIDIFIER_MODES:
+        reading["mode"] = msg["mode"]
+    if msg.get("mcu_link") in HUMIDIFIER_MCU_STATES:
+        reading["mcu_link"] = msg["mcu_link"]
+    dev["reading_at"] = now
+    dev["reading"] = reading
+
+
 def record(topic: str, msg: dict, retained: bool = False, now: float | None = None) -> None:
     """Update device state from one decoded MQTT message."""
     now = time.time() if now is None else now
@@ -137,6 +170,16 @@ def record(topic: str, msg: dict, retained: bool = False, now: float | None = No
             result = msg.get("result")
             if msg.get("ok") is True and isinstance(result, dict) and "power" in result and not retained:
                 _record_fan_reading(_state["fan"], result, now)
+        elif topic == HUMIDIFIER_STATUS_TOPIC and mtype == "controller_status":
+            _record_heartbeat(_state["humidifier"], msg, now, retained)
+        elif topic == HUMIDIFIER_STATUS_TOPIC and mtype == "humidifier_reading":
+            if not retained:
+                _record_humidifier_reading(_state["humidifier"], msg, now)
+        elif topic == HUMIDIFIER_RESP_TOPIC and mtype == "humidifier_response":
+            # A successful reply carries the state the appliance reported. Errors carry none.
+            result = msg.get("result")
+            if msg.get("ok") is True and isinstance(result, dict) and "mcu_link" in result and not retained:
+                _record_humidifier_reading(_state["humidifier"], result, now)
         elif topic == MQTT_RESP_TOPIC and mtype == "batch_event":
             pump = _state["pump"]
             pump["last_batch"] = {
@@ -176,6 +219,40 @@ def _clock(seen_at, now: float, warn: int, down: int, what: str) -> tuple:
     if seen_at is None:
         return "unknown", "Waiting for first {}".format(what)
     return "ok", ""
+
+
+def _humidifier_view(view: dict, checks: list, dev: dict, mqtt_connected: bool, now: float) -> None:
+    """Add the humidifier's fields to its view, and its warnings to checks."""
+    # Readings arrive at least every 30 s, so the heartbeat thresholds apply.
+    checks.append(_clock(dev["reading_at"], now, DEVICE_HEARTBEAT_WARN_SEC,
+                         DEVICE_HEARTBEAT_DOWN_SEC, "humidifier reading"))
+    # Once the controller is gone, its last values say nothing about the appliance now (it
+    # may have switched itself off), so they are blanked and not shown as current.
+    reachable = (mqtt_connected and dev["reading_at"] is not None
+                 and not any(level == "down" for level, _ in checks))
+    reading = dev["reading"] if reachable else {}
+
+    view["fw"] = dev["fw"]
+    view["reachable"] = reachable
+    view["reading_age_sec"] = None if dev["reading_at"] is None else now - dev["reading_at"]
+    for key in HUMIDIFIER_FLAGS + HUMIDIFIER_NUMBERS + ("mode", "mcu_link"):
+        view[key] = reading.get(key)
+    # How old the appliance's own report is, which matters once it stops answering the module.
+    if view["state_age_sec"] is not None:
+        view["state_age_sec"] += view["reading_age_sec"]
+
+    if view["link_shutoff"]:
+        checks.append(("warn", "Switched itself off because it lost the broker"))
+    if view["water_empty"]:
+        checks.append(("warn", "Water empty"))
+    if view["tank_removed"]:
+        checks.append(("warn", "Tank removed"))
+    if view["error_code"]:
+        checks.append(("warn", "Appliance error code {}".format(view["error_code"])))
+    if view["mcu_link"] == "waiting":
+        checks.append(("warn", "The module has not heard from the appliance yet"))
+    elif view["mcu_link"] == "lost":
+        checks.append(("warn", "The appliance has stopped answering the module"))
 
 
 def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict:
@@ -229,6 +306,8 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
                              DEVICE_HEARTBEAT_DOWN_SEC, "fan reading"))
         if not offline and view["tach"] in FAN_TACH_REASONS:
             checks.append(("warn", FAN_TACH_REASONS[view["tach"]]))
+    elif kind == "humidifier":
+        _humidifier_view(view, checks, dev, mqtt_connected, now)
     elif kind == "sensor":
         view["reading_age_sec"] = None if dev["reading_at"] is None else now - dev["reading_at"]
         checks.append(_clock(dev["reading_at"], now, DEVICE_READING_WARN_SEC,
@@ -261,5 +340,5 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
 def snapshot(mqtt_connected: bool, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     with _lock:
-        devices = [_device_view(kind, _state[kind], mqtt_connected, now) for kind in ("pump", "sensor", "fan")]
+        devices = [_device_view(kind, _state[kind], mqtt_connected, now) for kind in ("pump", "sensor", "fan", "humidifier")]
     return {"now": now, "mqtt_connected": mqtt_connected, "devices": devices}

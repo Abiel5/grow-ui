@@ -352,6 +352,27 @@
     .fan-msg.err { color: #f87171; }
     .fan-note { margin-top: 0.7rem; font-size: 0.78rem; color: #fbbf24; }
 
+    /* The humidifier card reuses the fan control styles and adds a state line and mode buttons. */
+    .hum-state { background: #111827; border: 1px solid #374151; border-radius: 8px; padding: 0.6rem 0.75rem; margin-bottom: 0.7rem; }
+    .hum-state b { display: block; font-size: 1.15rem; color: #9ca3af; }
+    .hum-state span { font-size: 0.8rem; color: #9ca3af; }
+    .hum-state.on b { color: #4ade80; }
+    .hum-state.shut { background: #422006; border-color: #a16207; }
+    .hum-state.shut b, .hum-state.shut span { color: #fbbf24; }
+    .hum-state.gone { background: #450a0a; border-color: #7f1d1d; }
+    .hum-state.gone b, .hum-state.gone span { color: #f87171; }
+    .hum-big { display: flex; gap: 0.6rem; margin-bottom: 0.4rem; }
+    .hum-big > div { flex: 1; background: #111827; border-radius: 8px; padding: 0.45rem 0.7rem; }
+    .hum-big small { display: block; font-size: 0.75rem; color: #9ca3af; }
+    .hum-big b { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+    .hum-stale { opacity: 0.5; }
+    #hum-reasons { white-space: pre-line; }
+    .hum-group { margin-top: 1rem; }
+    .hum-group .actions { margin-top: 0.5rem; }
+    .hum-tag { font-size: 0.72rem; color: #fbbf24; }
+    .hum-mode { padding: 0.35rem 0.9rem; border: 1px solid #374151; background: #111827; color: #9ca3af; }
+    .hum-mode.active { border-color: #38bdf8; color: #38bdf8; background: #0c2b40; }
+
     /* ── Nutrient levels ── */
     .levels-card { grid-column: 1 / -1; }
     .levels-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
@@ -738,6 +759,67 @@
           </div>
           <div class="fan-msg" id="fan-msg"></div>
           <div class="fan-note" id="fan-note" style="display:none"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="dev-head">
+          <div>
+            <div class="dev-name">Humidifier</div>
+            <div class="dev-id" id="hum-sub">esp32-humidifier-01</div>
+          </div>
+          <span class="dev-badge" id="hum-badge">—</span>
+        </div>
+        <div class="dev-reasons" id="hum-reasons" style="display:none"></div>
+        <div class="hum-state" id="hum-state"><b>—</b><span></span></div>
+        <div id="hum-values">
+          <div class="hum-big">
+            <div><small>Humidity</small><b id="hum-humidity">—</b></div>
+            <div><small>Temperature</small><b id="hum-temp">—</b></div>
+          </div>
+          <div class="dev-row"><span class="k">Water</span><span class="v" id="hum-water">—</span></div>
+          <div class="dev-row"><span class="k">Tank</span><span class="v" id="hum-tank">—</span></div>
+          <div class="dev-row"><span class="k">Error</span><span class="v" id="hum-error">—</span></div>
+        </div>
+        <div class="dev-row"><span class="k">Last reading</span><span class="v" id="hum-age">—</span></div>
+
+        <div class="fan-ctl">
+          <div class="actions" style="margin-top:0">
+            <button class="btn-dose" id="hum-on-btn" onclick="humPower(true)" disabled>Turn on</button>
+            <button class="btn-stop" id="hum-off-btn" onclick="humPower(false)" disabled>Turn off</button>
+          </div>
+
+          <div class="hum-group">
+            <div class="fan-ctl-head"><span>Mode</span><span class="hum-tag">Auto and Sleep untested</span></div>
+            <div class="cmd-type-row">
+              <button type="button" class="hum-mode" data-mode="manual" onclick="humMode('manual')" disabled>Manual</button>
+              <button type="button" class="hum-mode" data-mode="auto" onclick="humMode('auto')" disabled>Auto</button>
+              <button type="button" class="hum-mode" data-mode="sleep" onclick="humMode('sleep')" disabled>Sleep</button>
+            </div>
+          </div>
+
+          <div class="hum-group">
+            <div class="fan-ctl-head"><span>Mist level</span><b id="hum-level-val">1</b></div>
+            <input type="range" id="hum-level" min="1" max="9" step="1" value="1" oninput="onHumSlider('level')" disabled>
+            <div class="fan-ctl-scale"><span>1</span><span>9</span></div>
+            <div class="actions">
+              <button class="btn-dose" id="hum-level-btn" onclick="humLevel()" disabled>Set level 1</button>
+            </div>
+          </div>
+
+          <div class="hum-group">
+            <div class="fan-ctl-head">
+              <span>Target humidity <span class="hum-tag">untested</span></span><b id="hum-target-val">45%</b>
+            </div>
+            <input type="range" id="hum-target" min="30" max="80" step="1" value="45" oninput="onHumSlider('target')" disabled>
+            <div class="fan-ctl-scale"><span>30%</span><span>80%</span></div>
+            <div class="actions">
+              <button class="btn-dose" id="hum-target-btn" onclick="humTarget()" disabled>Set target 45%</button>
+            </div>
+          </div>
+
+          <div class="fan-msg" id="hum-msg"></div>
+          <div class="fan-note" id="hum-note" style="display:none"></div>
         </div>
       </div>
     </div>
@@ -1233,7 +1315,7 @@
   // /devices is polled every 5 s while the tab is open. Ages in the snapshot are
   // measured on the server, so between polls they are advanced by the time elapsed
   // locally, which keeps them correct whatever the browser clock says.
-  // The Climate tab's fan card reads the same /devices snapshot, so it polls the same way.
+  // The Climate tab's fan and humidifier cards read the same snapshot, so it polls the same way.
   let devicesTabActive = false;
   let climateTabActive = false;
   let devSnap = null;
@@ -1356,6 +1438,14 @@
       rows += devRow('Tach', tach ? tach[0] : dim, tach ? tach[1] : '');
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
       rows += devRow('Total runtime', d.runtime_sec != null ? (d.runtime_sec / 3600).toFixed(1) + ' h' : dim);
+    } else if (d.id === 'humidifier') {
+      rows += devRow('Firmware', d.fw ? esc(d.fw) : dim);
+      rows += devRow('Activity', humActivity(d) || dim);
+      const water = humReservoir(d);
+      rows += devRow('Reservoir', water ? water[0] : dim, water ? water[1] : '');
+      const link = {ok: ['OK', ''], waiting: ['Waiting', 'fair'], lost: ['Lost', 'fair']}[d.mcu_link];
+      rows += devRow('Appliance link', link ? link[0] : dim, link ? link[1] : '');
+      rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
     } else if (d.id === 'sensor') {
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
       const dots = (d.sensors || []).map(s => {
@@ -1391,11 +1481,12 @@
     } else {
       banner.style.display = 'none';
     }
-    if (!devSnap) { renderFan(); return; }
+    if (!devSnap) { renderFan(); renderHumidifier(); return; }
     // After a failed poll the ages stop advancing, so the stale data is not mistaken for live.
     const elapsed = devFetchError ? 0 : (Date.now() - devFetchedAt) / 1000;
     grid.innerHTML = devSnap.devices.map(d => renderDevice(d, elapsed)).join('');
     renderFan(elapsed);
+    renderHumidifier(elapsed);
   }
 
   // ── Fan control (Climate tab) ─────────────────────────────────────────────
@@ -1521,6 +1612,216 @@
 
   function fanRun()  { sendFan({power: true, speed: fanSpeedValue()}); }
   function fanStop() { sendFan({power: false}); }
+
+  // ── Humidifier control (Climate tab) ──────────────────────────────────────
+  // Every command here comes from a click. Nothing switches the humidifier on by itself,
+  // including after it has switched itself off for losing the broker.
+  const HUM_MODE_NAMES = {manual: 'Manual', auto: 'Auto', sleep: 'Sleep', unknown: 'Unknown mode'};
+  let humBusy = false;
+  const humDirty = {level: false, target: false};  // moved by the operator, so stop following the device
+  let humTargetMode = null;  // mode to switch to with the target; null applies it to the current mode
+
+  function humModeText(s) {
+    const name = HUM_MODE_NAMES[s.mode] || 'Unknown mode';
+    if (s.mode === 'manual' && s.mist_level != null) return `${name}, level ${s.mist_level}`;
+    if ((s.mode === 'auto' || s.mode === 'sleep') && s.target_humidity != null) {
+      return `${name}, target ${s.target_humidity}%`;
+    }
+    return name;
+  }
+
+  function humActivity(s) {
+    if (s.power === false) return s.link_shutoff ? 'Off (lost the broker)' : 'Off';
+    return s.power === true ? humModeText(s) : null;
+  }
+
+  function humReservoir(s) {
+    if (s.tank_removed) return ['Tank removed', 'fair'];
+    if (s.water_empty) return ['Water empty', 'fair'];
+    return s.water_empty === false ? ['OK', ''] : null;
+  }
+
+  // The large line at the top of the card: [style, headline, detail].
+  function humHeadline(d) {
+    if (devFetchError || !devSnap) {
+      return ['', 'STATE UNKNOWN', devFetchError ? 'Cannot reach grow-ui.' : 'Loading…'];
+    }
+    if (!devSnap.mqtt_connected) return ['', 'STATE UNKNOWN', 'grow-ui is not connected to the broker.'];
+    if (!d.reachable) {
+      if (d.status !== 'down') return ['', 'WAITING', 'No report from the humidifier yet.'];
+      return ['gone', 'UNREACHABLE', 'Its state is unknown. If it lost the broker it should have switched ' +
+              'itself off after 2 minutes, but that has not been tested. Check the unit.'];
+    }
+    if (d.link_shutoff && d.power !== true) {
+      return ['shut', 'OFF: lost the broker',
+              'It switched itself off because it lost its link. It stays off until you turn it on.'];
+    }
+    if (d.mcu_link === 'waiting') return ['', 'NO DATA', 'The module has not heard from the appliance yet.'];
+    const stale = d.mcu_link === 'lost' ? 'Last known; the appliance has stopped answering. ' : '';
+    if (d.power === false) return ['', 'OFF', stale + 'Not misting.'];
+    if (d.power !== true) return ['', 'STATE UNKNOWN', stale];
+    // Outside manual the appliance picks its own output level.
+    const auto = d.mode === 'auto' || d.mode === 'sleep';
+    const mist = d.target_stop_active ? 'Target reached, mist paused.'
+               : !d.mist_active ? 'Not misting.'
+               : auto && d.output_level != null ? `Misting at output level ${d.output_level}.` : 'Misting.';
+    return [stale ? '' : 'on', 'On: ' + humModeText(d), stale + mist];
+  }
+
+  function onHumSlider(which) {
+    humDirty[which] = true;
+    syncHumLabels();
+  }
+
+  function syncHumLabels() {
+    const level = document.getElementById('hum-level').value;
+    const target = document.getElementById('hum-target').value;
+    document.getElementById('hum-level-val').textContent = level;
+    document.getElementById('hum-level-btn').textContent = `Set level ${level}`;
+    document.getElementById('hum-target-val').textContent = `${target}%`;
+    document.getElementById('hum-target-btn').textContent =
+      humTargetMode ? `Switch to Auto at ${target}%` : `Set target ${target}%`;
+  }
+
+  let humMsgTimer = null;
+  function setHumMsg(text, cls) {
+    const el = document.getElementById('hum-msg');
+    el.textContent = text;
+    el.className = 'fan-msg' + (cls ? ' ' + cls : '');
+    clearTimeout(humMsgTimer);
+    if (cls) humMsgTimer = setTimeout(() => setHumMsg('', ''), 20000);
+  }
+
+  function renderHumidifier(elapsed) {
+    elapsed = elapsed || 0;
+    const d = devSnap && devSnap.devices.find(x => x.id === 'humidifier');
+    const s = d || {};
+    const el = id => document.getElementById(id);
+    const dim = '—';
+    const labels = {ok: 'OK', warn: 'Warning', down: 'Down', unknown: 'Unknown'};
+
+    el('hum-sub').textContent = s.controller_id || 'not seen yet';
+    el('hum-badge').textContent = d ? (labels[d.status] || d.status) : dim;
+    el('hum-badge').className = 'dev-badge' + (d ? ' ' + d.status : '');
+    const why = (s.reasons || []).join('\n');
+    el('hum-reasons').textContent = why;
+    el('hum-reasons').className = 'dev-reasons' + (d ? ' ' + d.status : '');
+    el('hum-reasons').style.display = why ? 'block' : 'none';
+
+    // After a failed poll the old values are not known to be current, so they are dimmed.
+    const [style, headline, detail] = humHeadline(d);
+    el('hum-state').className = 'hum-state' + (style ? ' ' + style : '');
+    el('hum-state').querySelector('b').textContent = headline;
+    el('hum-state').querySelector('span').textContent = detail;
+    el('hum-values').className = devFetchError || s.mcu_link === 'lost' ? 'hum-stale' : '';
+
+    el('hum-humidity').textContent = s.humidity != null ? s.humidity + '%' : dim;
+    el('hum-temp').textContent = s.temp != null ? s.temp.toFixed(1) + '°F' : dim;
+    const put = (id, text, cls) => {
+      el(id).textContent = text;
+      el(id).className = 'v' + (cls ? ' ' + cls : '');
+    };
+    put('hum-water', s.water_empty == null ? dim : s.water_empty ? 'Empty' : 'OK', s.water_empty ? 'fair' : '');
+    put('hum-tank', s.tank_removed == null ? dim : s.tank_removed ? 'Removed' : 'In place', s.tank_removed ? 'fair' : '');
+    // Code 1 was seen by others as E1, probably the tank sensor; no other code is understood.
+    put('hum-error', s.error_code == null ? dim : s.error_code === 0 ? 'None'
+        : s.error_code === 1 ? 'Code 1 (probably the tank sensor)' : `Code ${s.error_code}`,
+        s.error_code ? 'fair' : '');
+    let age = s.reading_age_sec != null ? fmtDur(s.reading_age_sec + elapsed) + ' ago' : dim;
+    if (s.mcu_link === 'lost' && s.state_age_sec != null) {
+      age = `appliance last answered ${fmtDur(s.state_age_sec + elapsed)} ago`;
+    }
+    el('hum-age').textContent = age;
+
+    // Sliders follow the device until the operator touches them.
+    const follow = (which, value) => {
+      if (humDirty[which] || value == null) return;
+      el('hum-' + which).value = value;   // the range input keeps it within its limits
+    };
+    follow('level', s.mist_level);
+    follow('target', s.target_humidity);
+    // A target cannot be set in manual by itself; the button then switches to Auto with it.
+    humTargetMode = s.power === true && s.mode !== 'auto' && s.mode !== 'sleep' ? 'auto' : null;
+    syncHumLabels();
+
+    let blocked = null;
+    if (devFetchError) blocked = 'Cannot reach grow-ui.';
+    else if (!devSnap) blocked = 'Loading…';
+    else if (!devSnap.mqtt_connected) blocked = 'grow-ui is not connected to the broker.';
+    else if (!d || d.status === 'unknown') blocked = 'Waiting for the humidifier to report.';
+    else if (!d.reachable) blocked = 'The humidifier cannot be reached, so nothing can be sent.';
+    const needsPower = !blocked && s.power !== true;
+    const note = blocked || (needsPower ? 'Turn the humidifier on to set mode, mist level or target.' : '');
+    el('hum-note').textContent = note;
+    el('hum-note').style.display = note ? 'block' : 'none';
+
+    // If the appliance has stopped answering, the last known power may be wrong: offer both.
+    el('hum-on-btn').disabled = !!blocked || humBusy || (s.power === true && s.mcu_link === 'ok');
+    el('hum-off-btn').disabled = !!blocked || humBusy;
+    const off = !!blocked || needsPower || humBusy;
+    for (const id of ['hum-level', 'hum-level-btn', 'hum-target', 'hum-target-btn']) el(id).disabled = off;
+    document.querySelectorAll('.hum-mode').forEach(b => {
+      b.disabled = off;
+      b.classList.toggle('active', s.power === true && s.mode === b.dataset.mode);
+    });
+  }
+
+  const HUM_ERRORS = {
+    power_off:         'The humidifier is off. Turn it on first.',
+    wrong_mode:        'The humidifier is in Manual, which takes no target. Try again.',
+    water_empty:       'Refused: the water is empty.',
+    rejected_state:    'The appliance refused this in its current state.',
+    unsupported_value: 'The appliance does not support that value.',
+    mcu_rejected:      'The appliance refused the command.',
+    mcu_not_ready:     'The module has not heard from the appliance yet. Try again shortly.',
+    mcu_timeout:       'The appliance did not answer the module. Check the state before trying again.',
+    busy:              'The humidifier is busy. Try again in a few seconds.',
+    not_connected:     'Could not send: grow-ui is not connected to the broker.',
+  };
+
+  // `slider` names the control whose value was sent, so it follows the device again.
+  async function sendHum(body, slider) {
+    if (humBusy) return;
+    humBusy = true;
+    setHumMsg('Sending…', '');
+    renderHumidifier();
+    try {
+      const resp = await fetch('/humidifier', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+      });
+      const j = await resp.json();
+      // What it reports is the truth, which may not be what was asked for.
+      const now = j.state && j.state.mcu_link === 'ok' ? humActivity(j.state) : null;
+      if (!resp.ok) {
+        setHumMsg(j.error || 'Request failed.', 'err');
+      } else if (j.ok) {
+        setHumMsg(now ? `Accepted. The humidifier reports: ${now}.` : 'Accepted.', 'ok');
+        if (slider) humDirty[slider] = false;
+      } else if (j.error === 'no_reply') {
+        setHumMsg(now
+          ? `No reply to the command. The humidifier reports: ${now}.`
+          : 'No reply from the humidifier. The command may not have arrived.', 'err');
+      } else {
+        setHumMsg(HUM_ERRORS[j.error] ||
+          `The humidifier rejected it: ${j.error}${j.message ? ' (' + j.message + ')' : ''}.`, 'err');
+      }
+    } catch (e) {
+      setHumMsg('Cannot reach grow-ui.', 'err');
+    }
+    humBusy = false;
+    await loadDevices();
+  }
+
+  function humPower(on) { sendHum({power: on}); }
+  function humMode(mode) { sendHum({mode}); }
+  function humLevel() {
+    sendHum({mist_level: parseInt(document.getElementById('hum-level').value, 10)}, 'level');
+  }
+  function humTarget() {
+    const body = {target_humidity: parseInt(document.getElementById('hum-target').value, 10)};
+    if (humTargetMode) body.mode = humTargetMode;
+    sendHum(body, 'target');
+  }
 
   setInterval(() => { if (devicesTabActive || climateTabActive) loadDevices(); }, 5000);
   setInterval(() => { if ((devicesTabActive || climateTabActive) && !devFetchError) renderDevices(); }, 1000);

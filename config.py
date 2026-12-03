@@ -22,13 +22,17 @@ FAN_CMD_TOPIC    = os.environ.get("FAN_CMD_TOPIC",    "esp32/fan/cmd")
 FAN_RESP_TOPIC   = os.environ.get("FAN_RESP_TOPIC",   "esp32/fan/resp")
 FAN_STATUS_TOPIC = os.environ.get("FAN_STATUS_TOPIC", "esp32/fan/status")
 
+HUMIDIFIER_CMD_TOPIC    = os.environ.get("HUMIDIFIER_CMD_TOPIC",    "esp32/humidifier/cmd")
+HUMIDIFIER_RESP_TOPIC   = os.environ.get("HUMIDIFIER_RESP_TOPIC",   "esp32/humidifier/resp")
+HUMIDIFIER_STATUS_TOPIC = os.environ.get("HUMIDIFIER_STATUS_TOPIC", "esp32/humidifier/status")
+
 # Highest speed (%) the Climate tab will send. The firmware accepts 100; 80 is the
 # project's working ceiling (about 2,300 RPM), enforced here and not by the firmware.
 FAN_MAX_SPEED = max(1, min(100, int(os.environ.get("FAN_MAX_SPEED", "80"))))
 
 # Devices tab: how long without a message before a controller is flagged.
-# Heartbeats arrive every 30 s and sensor readings every 60 s. Fan readings also arrive
-# every 30 s, so they are judged by the heartbeat thresholds.
+# Heartbeats arrive every 30 s and sensor readings every 60 s. Fan and humidifier readings
+# arrive at least every 30 s, so they are judged by the heartbeat thresholds.
 DEVICE_HEARTBEAT_WARN_SEC = int(os.environ.get("DEVICE_HEARTBEAT_WARN_SEC", "45"))
 DEVICE_HEARTBEAT_DOWN_SEC = int(os.environ.get("DEVICE_HEARTBEAT_DOWN_SEC", "90"))
 DEVICE_READING_WARN_SEC   = int(os.environ.get("DEVICE_READING_WARN_SEC",   "90"))

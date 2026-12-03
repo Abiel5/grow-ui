@@ -4,8 +4,8 @@ A lightweight web control panel for a hydroponic nutrient dosing system. It runs
 Flask app on a Raspberry Pi and is the day-to-day operator interface: mix nutrients,
 run pumps by hand, watch sensors, and review history.
 
-It talks to the pump, sensor and fan ESP32 controllers over MQTT and streams the pump and
-sensor events live to the browser.
+It talks to the pump, sensor, fan and humidifier ESP32 controllers over MQTT and streams the
+pump and sensor events live to the browser.
 
 ## Features
 
@@ -15,11 +15,14 @@ sensor events live to the browser.
 - **Sensors** — live pH, EC, water temperature, air temperature and humidity, with
   on-demand reads and raw Atlas calibration commands
 - **Climate** — run the fan at a chosen speed (capped at 80% by default) or stop it, with
-  its current speed, estimated RPM and tach state
+  its current speed, estimated RPM and tach state. Control the humidifier: power, mode,
+  mist level 1-9 and target humidity, with its humidity, temperature, water, tank and error
+  state, and a clear display when it is off, unreachable, or switched itself off after
+  losing the broker
 - **History** — dosing events and sensor readings from a shared SQLite database
-- **Devices** — a read-only live view of the three ESP32 controllers: online state, uptime,
-  Wi-Fi signal, free memory, pump activity, per-sensor pass/fail, and fan speed, tach
-  state and runtime
+- **Devices** — a read-only live view of the four ESP32 controllers: online state, uptime,
+  Wi-Fi signal, free memory, pump activity, per-sensor pass/fail, fan speed, tach state
+  and runtime, and humidifier activity and reservoir state
 - **Live events** — ESP32 events stream to the browser over SSE, with the last 100 events
   replayed on reconnect so a refresh mid-batch does not lose context (heartbeats are not
   replayed)
@@ -28,8 +31,8 @@ sensor events live to the browser.
 
 - Python 3.10+
 - An MQTT broker (Mosquitto) reachable on the network
-- The pump and sensor ESP32 controllers online and subscribed (the fan controller is
-  optional and only appears on the Devices tab)
+- The pump and sensor ESP32 controllers online and subscribed (the fan and humidifier
+  controllers are optional)
 
 ## Setup
 
@@ -82,14 +85,16 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
 browser ──HTTP──► Flask (app.py) ──MQTT──► ESP32 pump controller
    ▲                                       ESP32 sensor controller
    │                                       ESP32 fan controller
+   │                                       ESP32 humidifier controller
    └──────SSE──── MQTT subscriptions ◄──────────────┘
 ```
 
 - `app.py` — routes, MQTT client, SSE broadcast, dosing logic, auth
 - `config.py` — `.env` loading, topics, stage recipes, pump maps, delays
 - `history.py` — SQLite reads and writes
-- `devices.py` — in-memory health of the three controllers, behind the Devices tab
-- `fan.py` — fan command validation and publishing, behind the Climate tab
+- `devices.py` — in-memory health of the four controllers, behind the Devices tab
+- `fan.py`, `humidifier.py` — fan and humidifier command validation and publishing, behind
+  the Climate tab
 - `templates/index.html` — the whole single-page UI
 
 Dosing computes Cal-Mag as a flat rate per gallon (not scaled by strength) and Micro, Gro
@@ -113,6 +118,9 @@ of mixing delays and must survive a restart here.
 | `esp32/fan/cmd` | publish |
 | `esp32/fan/resp` | subscribe |
 | `esp32/fan/status` | subscribe |
+| `esp32/humidifier/cmd` | publish |
+| `esp32/humidifier/resp` | subscribe |
+| `esp32/humidifier/status` | subscribe |
 
 ### History database
 
@@ -122,11 +130,13 @@ define the schema separately, so a column added here must be added there too.
 
 ## Related projects
 
-Part of a five-repo hydroponics system:
+Part of a six-repo hydroponics system:
 
 - [esp32-pump-controller](https://github.com/Abiel5/esp32-pump-controller) — dosing pump firmware
 - [esp32-sensor-controller](https://github.com/Abiel5/esp32-sensor-controller) — sensor firmware
 - [esp32-fan-controller](https://github.com/Abiel5/esp32-fan-controller) — fan firmware
+- [esp32-humidifier-controller](https://github.com/Abiel5/esp32-humidifier-controller) —
+  humidifier firmware
 - [Mycodo fork](https://github.com/Abiel5/Mycodo) — automation, scheduling and long-term logging
 
 Mycodo can publish to the same pump topic as this app. They do not coordinate, so do not

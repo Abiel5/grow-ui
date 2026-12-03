@@ -13,6 +13,7 @@ from flask import Flask, Response, jsonify, make_response, redirect, render_temp
 
 import devices
 import fan
+import humidifier
 import nutrients
 from history import log_dosing_event, parse_dose_ml, query_history
 
@@ -26,6 +27,8 @@ from config import (
     FAN_MAX_SPEED,
     FAN_RESP_TOPIC,
     FAN_STATUS_TOPIC,
+    HUMIDIFIER_RESP_TOPIC,
+    HUMIDIFIER_STATUS_TOPIC,
     MQTT_CMD_TOPIC,
     MQTT_HOST,
     MQTT_PASS,
@@ -109,6 +112,8 @@ def _on_connect(client, userdata, connect_flags, reason_code, properties):
         client.subscribe(SENSOR_STATUS_TOPIC)
         client.subscribe(FAN_STATUS_TOPIC)
         client.subscribe(FAN_RESP_TOPIC)
+        client.subscribe(HUMIDIFIER_STATUS_TOPIC)
+        client.subscribe(HUMIDIFIER_RESP_TOPIC)
         broadcast({"type": "ui_event", "state": "mqtt_connected", "ts": _ts()})
 
 
@@ -140,6 +145,11 @@ def _on_message(client, userdata, msg):
         # the waiting command is woken, so a refetch after its reply sees the new state.
         if msg.topic == FAN_RESP_TOPIC:
             fan.on_response(payload)
+        return
+    if msg.topic in (HUMIDIFIER_STATUS_TOPIC, HUMIDIFIER_RESP_TOPIC):
+        # The same for the humidifier, which publishes every few seconds as humidity moves.
+        if msg.topic == HUMIDIFIER_RESP_TOPIC:
+            humidifier.on_response(payload)
         return
     if msg.topic == MQTT_RESP_TOPIC:
         # Counted before the broadcast so a browser that refetches on this event sees it.
@@ -386,9 +396,9 @@ def devices_status():
     return jsonify(devices.snapshot(_mqtt_connected))
 
 
-def _fan_publish(topic: str, payload: str) -> bool:
-    # Never retained: a retained command would replay on every reconnect and override the
-    # state the controller restored.
+def _publish_unretained(topic: str, payload: str) -> bool:
+    # Never retained: a retained command would replay on every reconnect, overriding the
+    # state a controller restored or switching the humidifier on.
     return _mqtt.publish(topic, payload, qos=0, retain=False).rc == mqtt.MQTT_ERR_SUCCESS
 
 
@@ -402,7 +412,19 @@ def fan_command():
     if not _mqtt_connected:
         return jsonify({"error": "grow-ui is not connected to the broker"}), 503
     # Waits for the controller's reply (about 5 s at most per step), so the browser gets the result.
-    return jsonify(fan.send(_fan_publish, power, speed))
+    return jsonify(fan.send(_publish_unretained, power, speed))
+
+
+@app.route("/humidifier", methods=["POST"])
+@login_required
+def humidifier_command():
+    try:
+        command = humidifier.parse(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not _mqtt_connected:
+        return jsonify({"error": "grow-ui is not connected to the broker"}), 503
+    return jsonify(humidifier.send(_publish_unretained, command))
 
 
 @app.route("/abort", methods=["POST"])

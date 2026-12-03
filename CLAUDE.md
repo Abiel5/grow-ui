@@ -11,8 +11,9 @@ It does four things:
 
 - computes nutrient doses from gallons, growth stage and strength, and publishes them as
   one `batch` to the pump ESP32 over MQTT
-- sends manual pump commands, sensor read/calibration commands, and fan speed and power
-- streams ESP32 messages to the browser over SSE (all except the fan controller's)
+- sends manual pump commands, sensor read/calibration commands, fan speed and power, and
+  humidifier power, mode, mist level and target
+- streams ESP32 messages to the browser over SSE (all except the fan and humidifier's)
 - logs doses to a shared SQLite database and shows that history
 
 ## Where it sits
@@ -23,6 +24,8 @@ It does four things:
 - **ESP32 sensor controller:** reads pH, EC, water temp, air temp/humidity
 - **ESP32 fan controller:** drives one fan and reports speed, tach state and runtime. grow-ui
   controls it from the Climate tab and shows its health on the Devices tab.
+- **ESP32 humidifier controller:** replacement firmware on the Wi-Fi module of a Levoit
+  Classic 300S. grow-ui controls it from the Climate tab and shows its health on Devices.
 - **Mycodo (on the same Pi):** collects sensor readings for its dashboard and writes them
   to the shared database. Event-driven dosing from Mycodo is planned.
 
@@ -42,10 +45,11 @@ vanilla-JS single page (no framework), SQLite.
 - `history.py` — SQLite writes for `dosing_events`, reads for the History tab
 - `nutrients.py` — container sizes and levels for the Nutrient Levels card, and the
   usage counted from the pump's completion events
-- `devices.py` — in-memory health of the three ESP32s (heartbeats, sensor pass/fail, last
-  batch, fan speed and tach state), judged against the `DEVICE_*` thresholds; feeds the
+- `devices.py` — in-memory health of the four ESP32s (heartbeats, sensor pass/fail, last
+  batch, fan speed and tach state, humidifier state), judged against the `DEVICE_*` thresholds; feeds the
   Devices tab
 - `fan.py` — fan command validation, publishing, and matching replies to requests
+- `humidifier.py` — the same for the humidifier
 - `templates/index.html` — the whole UI (Pumps, Sensors, Climate, History, Devices tabs)
 - `templates/login.html` — login form
 - `.env` — secrets and overrides (gitignored)
@@ -64,7 +68,8 @@ vanilla-JS single page (no framework), SQLite.
 | `GET /nutrients` | Level, size and low flag for every pump's container |
 | `POST /nutrients/<pump_id>` | Set a container's `capacity_ml`, `level_ml` and/or `color` (refill, correction or recolor) |
 | `POST /fan` | Fan `{power?, speed?}`; waits for the controller's reply and returns the result |
-| `GET /devices` | Live status of the pump, sensor and fan controllers, with ages measured on the server |
+| `POST /humidifier` | One of `{power}`, `{mode}`, `{mist_level}`, `{target_humidity, mode?}`; waits for the reply and returns the reported state |
+| `GET /devices` | Live status of the four controllers, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
 
 ## MQTT
@@ -79,10 +84,13 @@ JSON only, every message has `"v": 1`, commands carry a `request_id` the firmwar
 | `esp32/sensors/resp`, `esp32/sensors/status` | subscribe |
 | `esp32/fan/cmd` | publish (`set_speed`, `set_power`, `get_status`; never retained) |
 | `esp32/fan/resp`, `esp32/fan/status` | subscribe |
+| `esp32/humidifier/cmd` | publish (`set_power`, `set_mode`, `set_mist_level`, `set_target_humidity`, `get_status`; never retained) |
+| `esp32/humidifier/resp`, `esp32/humidifier/status` | subscribe |
 
 Every received message is forwarded to the browser unchanged, plus `_topic` and `_ts`,
-except fan messages. Those are recorded for the fan card and not broadcast, so they stay
-out of the pump log and the replay buffer; command results come back from `POST /fan`.
+except fan and humidifier messages. Those are recorded for their cards and not broadcast,
+so they stay out of the pump log and the replay buffer; command results come back from
+`POST /fan` and `POST /humidifier`.
 
 Pump names: `calmag`, `micro`, `gro`, `bloom`, `phup`, `phdown`. Sensor names: `ph`, `ec`,
 `water_temp`, `air`. These come from the firmware; keep `SYSTEMS` in `config.py` aligned.
@@ -153,11 +161,11 @@ never raises: a failed write is silent.
 | `DELAY_BLOOM_SEC` | `90` | After Bloom |
 | `NUTRIENT_DEFAULT_CAPACITY_ML` / `NUTRIENT_LOW_FRACTION` | `473.18` / `0.20` | Bottle size until set (16 oz), and the fraction at or below which a container shows LOW |
 | `FAN_MAX_SPEED` | `80` | Highest fan speed (%) the Climate tab will send (1-100) |
-| `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red. Also applied to fan readings, which arrive every 30 s |
+| `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red. Also applied to fan and humidifier readings, which arrive at least every 30 s |
 | `DEVICE_READING_WARN_SEC` / `_DOWN_SEC` | `90` / `180` | Devices tab: sensor reading age that flags amber / red |
 
 Topic names can also be overridden (`MQTT_CMD_TOPIC`, `SENSOR_STATUS_TOPIC`,
-`FAN_CMD_TOPIC`, ...), but the defaults match the firmware.
+`FAN_CMD_TOPIC`, `HUMIDIFIER_CMD_TOPIC`, ...), but the defaults match the firmware.
 
 ## Deployment
 
@@ -189,7 +197,7 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
    mid-batch keeps context. The buffer is in memory only and is lost on restart.
    `controller_status` heartbeats are deliberately not buffered: the pump and sensor
    controllers each send one every 30 s and would push batch events out within half an
-   hour. Fan messages are not broadcast at all (see MQTT above).
+   hour. Fan and humidifier messages are not broadcast at all (see MQTT above).
 8. **paho-mqtt 2.x:** callbacks use the v2 signatures. v1-style callbacks fail silently.
 9. **Multiple systems:** `SYSTEMS` in `config.py` maps nutrient roles to pump IDs. The
    selector appears only when more than one system is defined.
@@ -220,3 +228,23 @@ cd /home/pi/code/grow-ui && git pull && sudo systemctl restart grow-ui
     - A manual command is final. Mycodo can also publish to `esp32/fan/cmd` and nothing
       coordinates the two, so run at most one automatic controller.
     - `set_config` is for tuning and is deliberately not exposed.
+13. **Humidifier** (Climate tab, `POST /humidifier`, `humidifier.py`; contract in the
+    humidifier repo's `docs/humidifier_mqtt_contract.md`):
+    - Only a click on "Turn on" sends `set_power` true. Nothing switches it on by itself,
+      including after `link_shutoff`, and a command is never sent twice. No reply (5 s)
+      triggers one `get_status`.
+    - Mode, level and target are disabled while it is off; the firmware refuses them with
+      `power_off` anyway. Setting a level switches to Manual. In Manual the target button
+      reads "Switch to Auto at N%" and sends the target with `mode: auto`.
+    - What the reply or reading reports is shown, not what was asked. Sliders follow the
+      device until touched. Humidity moves by a few percent, so readings come every few
+      seconds; none are logged to history.
+    - Once the controller is offline or silent for 90 s its values are blanked and the
+      controls disabled, since it may have switched itself off.
+    - Warnings: water empty, tank removed, a non-zero error code, `mcu_link` not `ok`, and
+      `link_shutoff`. Plain off is not a warning.
+    - Tested on the appliance (firmware 0.1.1): power, manual levels 1 and 9, readings, the
+      front power button, tank removal. **Not tested:** Auto and Sleep, target humidity,
+      running dry, and the switch-off after losing the broker. The UI labels or words these
+      as untested; update it when they are proven.
+    - Display, night light and stop-at-target are not exposed.
