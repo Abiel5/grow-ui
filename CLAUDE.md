@@ -179,8 +179,8 @@ and power state, and the timer. Status rules, with thresholds in `config.py`:
   camera's timer is enabled), free disk is under 2 GB, the clock is not synced, the Pi is throttled,
   or two photos in a row were dark.
 
-The camera needs its own broker login, limited to `growcam/#`. See `deploy/mosquitto/` for the access
-rules and `docs/mqtt_clients.md` for every client.
+The camera connects with the shared `mqttclient` login. Access rules for a separate, restricted
+`growcam` login are prepared in `deploy/mosquitto/` but not applied. `docs/mqtt_clients.md` lists every client.
 
 ## Authentication
 

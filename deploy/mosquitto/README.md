@@ -1,5 +1,8 @@
 # Broker access rules
 
+**Not applied.** The broker has no access-rules file, and the grow camera uses the shared
+`mqttclient` login. This folder is a prepared option for later, if the camera is given its own login.
+
 `acl` limits the camera's login (`growcam`) to `growcam/#` and keeps full access for the shared login
 (`mqttclient`). Applying it changes the live broker, so do it when no dosing batch is running.
 
