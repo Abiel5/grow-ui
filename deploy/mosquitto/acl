@@ -1,0 +1,14 @@
+# Mosquitto access rules for the grow system.
+#
+# Once an acl_file is enabled it applies to every user. A user with no entry here can do
+# nothing, so the rule for the shared login must stay in the same change as any new user.
+
+# The shared login used by grow-ui, Mycodo and the four ESP32 controllers (pump, sensor, fan,
+# humidifier). Full access, exactly as before the file existed.
+user mqttclient
+topic readwrite #
+topic read $SYS/#
+
+# The grow camera. It only publishes its heartbeat and capture events, and reads nothing.
+user growcam
+topic write growcam/#

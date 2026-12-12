@@ -7,7 +7,7 @@ the Raspberry Pi and is the day-to-day operator interface: mix nutrients, run pu
 hand, read sensors, review history. It is a dedicated panel for one grow, not a general
 automation platform.
 
-It does four things:
+It does five things:
 
 - computes nutrient doses from gallons, growth stage and strength, and publishes them as
   one `batch` to the pump ESP32 over MQTT
@@ -15,6 +15,8 @@ It does four things:
   humidifier power, mode, mist level and target
 - streams ESP32 messages to the browser over SSE (all except the fan and humidifier's)
 - logs doses to a shared SQLite database and shows that history
+- keeps the grow records (grows, plant batches, tents, the event log, light times) that give
+  the sensor history and the plant photos their context, and shows the grow camera's health
 
 ## Where it sits
 
@@ -26,6 +28,8 @@ It does four things:
   controls it from the Climate tab and shows its health on the Devices tab.
 - **ESP32 humidifier controller:** replacement firmware on the Wi-Fi module of a Levoit
   Classic 300S. grow-ui controls it from the Climate tab and shows its health on Devices.
+- **Grow camera (a separate Raspberry Pi):** photographs the canopy on a schedule and reports
+  its health on `growcam/status`. grow-ui shows it on the Devices tab and does not control it.
 - **Mycodo (on the same Pi):** collects sensor readings for its dashboard and writes them
   to the shared database. Event-driven dosing from Mycodo is planned.
 
@@ -45,12 +49,17 @@ vanilla-JS single page (no framework), SQLite.
 - `history.py` — SQLite writes for `dosing_events`, reads for the History tab
 - `nutrients.py` — container sizes and levels for the Nutrient Levels card, and the
   usage counted from the pump's completion events
-- `devices.py` — in-memory health of the four ESP32s (heartbeats, sensor pass/fail, last
+- `grow_records.py` — the grow-records tables, per-type event validation, transfer and flip,
+  and the derived lookups (tent, stage, grow at a time) for the Grow tab
+- `devices.py` — in-memory health of the four ESP32s and the grow camera (heartbeats, sensor pass/fail, last
   batch, fan speed and tach state, humidifier state), judged against the `DEVICE_*` thresholds; feeds the
   Devices tab
 - `fan.py` — fan command validation, publishing, and matching replies to requests
 - `humidifier.py` — the same for the humidifier
-- `templates/index.html` — the whole UI (Pumps, Sensors, Climate, History, Devices tabs)
+- `templates/index.html` — the whole UI (Pumps, Sensors, Climate, Grow, History, Devices tabs)
+- `tests/` — `unittest` tests (records, camera device logic, the records routes)
+- `deploy/mosquitto/` — the broker access rules (`acl`) and how to apply them
+- `docs/mqtt_clients.md` — every MQTT client, its login, topics and where its credentials live
 - `templates/login.html` — login form
 - `.env` — secrets and overrides (gitignored)
 
@@ -69,7 +78,15 @@ vanilla-JS single page (no framework), SQLite.
 | `POST /nutrients/<pump_id>` | Set a container's `capacity_ml`, `level_ml` and/or `color` (refill, correction or recolor) |
 | `POST /fan` | Fan `{power?, speed?}`; waits for the controller's reply and returns the result |
 | `POST /humidifier` | One of `{power}`, `{mode}`, `{mist_level}`, `{target_humidity, mode?}`; waits for the reply and returns the reported state |
-| `GET /devices` | Live status of the four controllers, with ages measured on the server |
+| `GET /records` | Everything the Grow tab shows: current grow, batches, tents, light times, recent events, equipment, and the event form definitions |
+| `POST /grows`, `POST /grows/<id>/finish` | Start a grow (one at a time), finish it and close its placements |
+| `POST /batches`, `POST /batches/<id>` | Add a batch (placed in a tent), change plant count or harvest fields |
+| `POST /transfer` | Move a batch to another tent: closes and opens placements and logs the event in one transaction |
+| `POST /flip` | Flip the grow to flower: logs the event and starts a new light schedule in one transaction |
+| `POST /events`, `POST /events/<id>/delete` | Log a form event, or delete a mistaken one (not transfers or flips) |
+| `POST /light_schedule` | Add a new set of light times for a tent from a given time |
+| `POST /equipment` | Add or change a piece of equipment (optional) |
+| `GET /devices` | Live status of the four controllers and the camera, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
 
 ## MQTT
@@ -86,9 +103,10 @@ JSON only, every message has `"v": 1`, commands carry a `request_id` the firmwar
 | `esp32/fan/resp`, `esp32/fan/status` | subscribe |
 | `esp32/humidifier/cmd` | publish (`set_power`, `set_mode`, `set_mist_level`, `set_target_humidity`, `get_status`; never retained) |
 | `esp32/humidifier/resp`, `esp32/humidifier/status` | subscribe |
+| `growcam/status` | subscribe (the camera's heartbeat and `capture_event`; recorded for its card, not broadcast) |
 
 Every received message is forwarded to the browser unchanged, plus `_topic` and `_ts`,
-except fan and humidifier messages. Those are recorded for their cards and not broadcast,
+except fan, humidifier and camera messages. Those are recorded for their cards and not broadcast,
 so they stay out of the pump log and the replay buffer; command results come back from
 `POST /fan` and `POST /humidifier`.
 
@@ -128,6 +146,42 @@ oz (a browser preference) and are stored in ml. Until a size is set a bottle is
 - The level is an estimate from timer-based volumes, not a measurement. Correct it by
   hand when it drifts.
 
+## Grow records
+
+`grow_records.py` owns seven tables in the shared `grow_history.db`: `tents`, `grows`,
+`plant_batches`, `placements`, `events`, `light_schedule` and `equipment`. They are written only by
+grow-ui, created on first use (nothing to migrate or copy on the Mycodo side), and foreign keys are
+enforced. Existing tables are untouched. Only the two tents (`big`, kind `both`; `small`, kind
+`veg`) and the big tent's light times (18:00 to 10:00) are seeded: no grow, batch or equipment.
+
+- One grow is active at a time. A batch (one strain, a plant count) is placed in a tent when it is
+  added, and moves only through **Transfer**, which closes the old placement, opens the new one and
+  logs a `transfer` event together or not at all. Plant count is edited in place.
+- **Flip** logs a `flip` event and starts a new `light_schedule` row together. The page then reminds the
+  operator to update the camera's own copy of the light times. Transfers and flips cannot be deleted.
+- Stage is derived, never stored: `veg` until the grow's first `flip` event, `flower` from it. Which
+  tent a batch was in, and which grow a time belongs to, come from `placements`.
+- The Log event form is built from `event_forms()`, the server's list of event types and their
+  fields, so the server validates exactly what the page offers. A new event type needs an entry in
+  `EVENT_FIELDS` and a label, and no schema change. Times default to now and may be backdated, tent
+  defaults to `big`.
+- Times are epoch seconds in UTC. The page converts the browser's local time before sending.
+- Nothing here publishes to MQTT. The records routes cannot move a pump.
+
+## Grow camera
+
+`devices.py` keeps the camera's state from `growcam/status`, like the other devices. The camera card
+shows the last photo and its result, the next scheduled photo, files waiting to sync, free disk, clock
+and power state, and the timer. Status rules, with thresholds in `config.py`:
+
+- **down:** the camera reported `offline`, or no heartbeat for 10 minutes. It is amber after 3 minutes.
+- **warn:** the last photo failed, a scheduled photo is more than 15 minutes late (only while the
+  camera's timer is enabled), free disk is under 2 GB, the clock is not synced, the Pi is throttled,
+  or two photos in a row were dark.
+
+The camera needs its own broker login, limited to `growcam/#`. See `deploy/mosquitto/` for the access
+rules and `docs/mqtt_clients.md` for every client.
+
 ## Authentication
 
 `UI_USER` / `UI_PASS` from `.env`. Login issues a random token kept in an in-memory set
@@ -163,9 +217,22 @@ never raises: a failed write is silent.
 | `FAN_MAX_SPEED` | `80` | Highest fan speed (%) the Climate tab will send (1-100) |
 | `DEVICE_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `45` / `90` | Devices tab: heartbeat age that flags a controller amber / red. Also applied to fan and humidifier readings, which arrive at least every 30 s |
 | `DEVICE_READING_WARN_SEC` / `_DOWN_SEC` | `90` / `180` | Devices tab: sensor reading age that flags amber / red |
+| `CAMERA_HEARTBEAT_WARN_SEC` / `_DOWN_SEC` | `180` / `600` | Camera heartbeat age that flags amber / red |
+| `CAMERA_CAPTURE_LATE_SEC` | `900` | How late a scheduled photo can be before the camera is amber |
+| `CAMERA_MIN_FREE_MB` | `2048` | Camera free disk below which it is amber |
+| `CAMERA_DARK_STREAK_WARN` | `2` | Dark photos in a row that flag amber |
 
 Topic names can also be overridden (`MQTT_CMD_TOPIC`, `SENSOR_STATUS_TOPIC`,
-`FAN_CMD_TOPIC`, `HUMIDIFIER_CMD_TOPIC`, ...), but the defaults match the firmware.
+`FAN_CMD_TOPIC`, `HUMIDIFIER_CMD_TOPIC`, `CAMERA_STATUS_TOPIC`, ...), but the defaults match the firmware.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+They use a temporary database and the Flask test client, and need the packages in
+`requirements.txt`. No test connects to a broker.
 
 ## Deployment
 

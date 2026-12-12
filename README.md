@@ -19,10 +19,15 @@ pump and sensor events live to the browser.
   mist level 1-9 and target humidity, with its humidity, temperature, water, tank and error
   state, and a clear display when it is off, unreachable, or switched itself off after
   losing the broker
+- **Grow** — the current grow and its plant batches (plant count, tent, days in tent, harvest),
+  a Transfer button to move a batch between tents, a Flip to flower button that also starts the
+  new light times, a log for events such as probe calibrations, light height changes and
+  outages, the light schedule, and optional equipment. It works on a phone.
 - **History** — dosing events and sensor readings from a shared SQLite database
-- **Devices** — a read-only live view of the four ESP32 controllers: online state, uptime,
+- **Devices** — a read-only live view of the four ESP32 controllers and the grow camera: online state, uptime,
   Wi-Fi signal, free memory, pump activity, per-sensor pass/fail, fan speed, tach state
-  and runtime, and humidifier activity and reservoir state
+  and runtime, humidifier activity and reservoir state, and the camera's last photo, next
+  photo, files waiting to sync and disk space
 - **Live events** — ESP32 events stream to the browser over SSE, with the last 100 events
   replayed on reconnect so a refresh mid-batch does not lose context (heartbeats are not
   replayed)
@@ -92,7 +97,11 @@ browser ──HTTP──► Flask (app.py) ──MQTT──► ESP32 pump contro
 - `app.py` — routes, MQTT client, SSE broadcast, dosing logic, auth
 - `config.py` — `.env` loading, topics, stage recipes, pump maps, delays
 - `history.py` — SQLite reads and writes
-- `devices.py` — in-memory health of the four controllers, behind the Devices tab
+- `devices.py` — in-memory health of the four controllers and the camera, behind the Devices tab
+- `grow_records.py` — grows, batches, tent placements, the event log, light times and equipment,
+  behind the Grow tab
+- `deploy/mosquitto/` — broker access rules and how to apply them; `docs/mqtt_clients.md` lists
+  every MQTT client
 - `fan.py`, `humidifier.py` — fan and humidifier command validation and publishing, behind
   the Climate tab
 - `templates/index.html` — the whole single-page UI

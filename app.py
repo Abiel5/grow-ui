@@ -13,12 +13,14 @@ from flask import Flask, Response, jsonify, make_response, redirect, render_temp
 
 import devices
 import fan
+import grow_records
 import humidifier
 import nutrients
 from history import log_dosing_event, parse_dose_ml, query_history
 
 from config import (
     CALMAG_ML_PER_GAL,
+    CAMERA_STATUS_TOPIC,
     DEFAULT_STRENGTH,
     DELAY_BLOOM_SEC,
     DELAY_CALMAG_SEC,
@@ -114,6 +116,7 @@ def _on_connect(client, userdata, connect_flags, reason_code, properties):
         client.subscribe(FAN_RESP_TOPIC)
         client.subscribe(HUMIDIFIER_STATUS_TOPIC)
         client.subscribe(HUMIDIFIER_RESP_TOPIC)
+        client.subscribe(CAMERA_STATUS_TOPIC)
         broadcast({"type": "ui_event", "state": "mqtt_connected", "ts": _ts()})
 
 
@@ -145,6 +148,9 @@ def _on_message(client, userdata, msg):
         # the waiting command is woken, so a refetch after its reply sees the new state.
         if msg.topic == FAN_RESP_TOPIC:
             fan.on_response(payload)
+        return
+    if msg.topic == CAMERA_STATUS_TOPIC:
+        # The camera card polls /devices. A heartbeat every minute would only fill the pump log.
         return
     if msg.topic in (HUMIDIFIER_STATUS_TOPIC, HUMIDIFIER_RESP_TOPIC):
         # The same for the humidifier, which publishes every few seconds as humidity moves.
@@ -388,6 +394,110 @@ def nutrients_set(pump_id):
     except Exception as e:
         return jsonify({"error": "could not save: {}".format(e)}), 500
     return jsonify({"ok": True})
+
+
+# ── Grow records ──────────────────────────────────────────────────────────────
+# Grows, plant batches, tent placements, the event log and light times. Pure database
+# work: nothing here publishes to MQTT or can move a pump.
+def _records_call(fn, *args, **kwargs):
+    """Run a grow_records function; bad input is a 400, a database failure a 500."""
+    try:
+        result = fn(*args, **kwargs)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": "could not save: {}".format(e)}), 500
+    return jsonify({"ok": True, "id": result})
+
+
+def _json_body() -> dict:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+@app.route("/records")
+@login_required
+def records():
+    try:
+        return jsonify(grow_records.snapshot())
+    except Exception as e:
+        return jsonify({"error": "could not read grow records: {}".format(e)}), 500
+
+
+@app.route("/grows", methods=["POST"])
+@login_required
+def grows_create():
+    d = _json_body()
+    return _records_call(grow_records.create_grow, d.get("name"), d.get("start_ts"), d.get("notes"))
+
+
+@app.route("/grows/<int:grow_id>/finish", methods=["POST"])
+@login_required
+def grows_finish(grow_id):
+    return _records_call(grow_records.finish_grow, grow_id, _json_body().get("end_ts"))
+
+
+@app.route("/batches", methods=["POST"])
+@login_required
+def batches_create():
+    d = _json_body()
+    return _records_call(
+        grow_records.create_batch, d.get("grow_id"), d.get("strain"), d.get("source"),
+        d.get("plant_count"), tent_id=d.get("tent_id") or grow_records.DEFAULT_TENT,
+        start_ts=d.get("start_ts"), notes=d.get("notes"))
+
+
+@app.route("/batches/<int:batch_id>", methods=["POST"])
+@login_required
+def batches_update(batch_id):
+    return _records_call(grow_records.update_batch, batch_id, _json_body())
+
+
+@app.route("/transfer", methods=["POST"])
+@login_required
+def transfer():
+    d = _json_body()
+    return _records_call(grow_records.transfer, d.get("batch_id"), d.get("to_tent"),
+                         ts=d.get("ts"), note=d.get("note"))
+
+
+@app.route("/flip", methods=["POST"])
+@login_required
+def flip():
+    d = _json_body()
+    return _records_call(grow_records.flip, d.get("on_time"), d.get("off_time"), ts=d.get("ts"),
+                         photoperiod=d.get("photoperiod"), tent_id=d.get("tent_id") or grow_records.DEFAULT_TENT,
+                         note=d.get("note"))
+
+
+@app.route("/events", methods=["POST"])
+@login_required
+def events_create():
+    d = _json_body()
+    return _records_call(grow_records.add_event, d.get("type"), ts=d.get("ts"), tent_id=d.get("tent_id"),
+                         grow_id=d.get("grow_id"), batch_id=d.get("batch_id"), data=d.get("data"),
+                         note=d.get("note"))
+
+
+@app.route("/events/<int:event_id>/delete", methods=["POST"])
+@login_required
+def events_delete(event_id):
+    return _records_call(grow_records.delete_event, event_id)
+
+
+@app.route("/light_schedule", methods=["POST"])
+@login_required
+def light_schedule_set():
+    d = _json_body()
+    return _records_call(grow_records.set_light_schedule, d.get("tent_id") or grow_records.DEFAULT_TENT,
+                         d.get("on_time"), d.get("off_time"), effective_from=d.get("effective_from"),
+                         note=d.get("note"))
+
+
+@app.route("/equipment", methods=["POST"])
+@login_required
+def equipment_save():
+    return _records_call(grow_records.save_equipment, _json_body())
 
 
 @app.route("/devices")

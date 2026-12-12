@@ -1,4 +1,4 @@
-"""Live health of the four ESP32 controllers (pump, sensor, fan, humidifier), kept in memory.
+"""Live health of the four ESP32 controllers (pump, sensor, fan, humidifier) and the grow camera, kept in memory.
 
 Fed from the MQTT callback, read by the /devices route. Nothing is stored: after a
 restart the state refills from the next heartbeat (at most 30 s).
@@ -7,6 +7,12 @@ import threading
 import time
 
 from config import (
+    CAMERA_CAPTURE_LATE_SEC,
+    CAMERA_DARK_STREAK_WARN,
+    CAMERA_HEARTBEAT_DOWN_SEC,
+    CAMERA_HEARTBEAT_WARN_SEC,
+    CAMERA_MIN_FREE_MB,
+    CAMERA_STATUS_TOPIC,
     DEVICE_HEARTBEAT_DOWN_SEC,
     DEVICE_HEARTBEAT_WARN_SEC,
     DEVICE_READING_DOWN_SEC,
@@ -35,6 +41,9 @@ HUMIDIFIER_FLAGS = ("power", "mist_active", "target_stop_active", "water_empty",
 HUMIDIFIER_NUMBERS = ("mist_level", "output_level", "humidity", "temp", "target_humidity",
                       "error_code", "state_age_sec")
 
+CAMERA_FLAGS = ("clock_synced", "throttled", "timer_enabled")
+CAMERA_NUMBERS = ("disk_free_mb", "outbox_count", "last_capture_ts", "next_capture_ts", "dark_streak")
+
 _lock = threading.Lock()
 _started_at = time.time()
 
@@ -58,10 +67,14 @@ _state = {
         "seen_at": None, "heartbeat": {}, "fw": None,
         "reading_at": None, "reading": {},
     },
+    "camera": {
+        "controller_id": None, "ip": None, "state": None,
+        "seen_at": None, "heartbeat": {}, "status": {}, "last_event": None,
+    },
 }
 
 _NAMES = {"pump": "Pump controller", "sensor": "Sensor controller", "fan": "Fan controller",
-          "humidifier": "Humidifier controller"}
+          "humidifier": "Humidifier controller", "camera": "Grow camera"}
 _LEVEL = {"ok": 0, "unknown": 1, "warn": 2, "down": 3}
 
 
@@ -147,6 +160,35 @@ def _record_humidifier_reading(dev: dict, msg: dict, now: float) -> None:
     dev["reading"] = reading
 
 
+def _record_camera_heartbeat(dev: dict, msg: dict, now: float, retained: bool) -> None:
+    _record_heartbeat(dev, msg, now, retained)
+    if retained:
+        return
+    status = {}
+    for key in CAMERA_FLAGS:
+        if isinstance(msg.get(key), bool):
+            status[key] = msg[key]
+    for key in CAMERA_NUMBERS:
+        if isinstance(msg.get(key), (int, float)) and not isinstance(msg.get(key), bool):
+            status[key] = msg[key]
+    if msg.get("last_capture_status") in ("ok", "failed"):
+        status["last_capture_status"] = msg["last_capture_status"]
+    dev["status"] = status
+
+
+def _record_capture_event(dev: dict, msg: dict, now: float, retained: bool) -> None:
+    if retained:
+        return
+    dev["last_event"] = {
+        "photo_id": msg.get("photo_id") if isinstance(msg.get("photo_id"), str) else None,
+        "ts": msg.get("ts") if isinstance(msg.get("ts"), (int, float)) else now,
+        "status": msg.get("status") if msg.get("status") in ("ok", "failed") else None,
+        "light_seen": msg.get("light_seen") if msg.get("light_seen") in (0, 1) else None,
+        "error": msg.get("error") if isinstance(msg.get("error"), str) else None,
+        "at": now,
+    }
+
+
 def record(topic: str, msg: dict, retained: bool = False, now: float | None = None) -> None:
     """Update device state from one decoded MQTT message."""
     now = time.time() if now is None else now
@@ -180,6 +222,10 @@ def record(topic: str, msg: dict, retained: bool = False, now: float | None = No
             result = msg.get("result")
             if msg.get("ok") is True and isinstance(result, dict) and "mcu_link" in result and not retained:
                 _record_humidifier_reading(_state["humidifier"], result, now)
+        elif topic == CAMERA_STATUS_TOPIC and mtype == "controller_status":
+            _record_camera_heartbeat(_state["camera"], msg, now, retained)
+        elif topic == CAMERA_STATUS_TOPIC and mtype == "capture_event":
+            _record_capture_event(_state["camera"], msg, now, retained)
         elif topic == MQTT_RESP_TOPIC and mtype == "batch_event":
             pump = _state["pump"]
             pump["last_batch"] = {
@@ -255,6 +301,58 @@ def _humidifier_view(view: dict, checks: list, dev: dict, mqtt_connected: bool, 
         checks.append(("warn", "The appliance has stopped answering the module"))
 
 
+def _camera_view(view: dict, checks: list, dev: dict, now: float) -> None:
+    """Add the camera's fields to its view, and its warnings to checks."""
+    st = dev["status"]
+    offline = dev["state"] == "offline"
+    # A camera that is gone says nothing about its disk or its photos now, so its last
+    # report is blanked and not shown as current. The heartbeat age is judged separately.
+    st = {} if offline else st
+    last_ts = st.get("last_capture_ts")
+    event = dev["last_event"]
+
+    view["disk_free_mb"] = st.get("disk_free_mb")
+    view["outbox_count"] = st.get("outbox_count")
+    view["dark_streak"] = st.get("dark_streak")
+    view["clock_synced"] = st.get("clock_synced")
+    view["throttled"] = st.get("throttled")
+    view["timer_enabled"] = st.get("timer_enabled")
+    view["last_capture_status"] = st.get("last_capture_status")
+    view["last_capture_age_sec"] = None if last_ts is None else max(0.0, now - last_ts)
+    view["next_capture_ts"] = None if offline else st.get("next_capture_ts")
+    view["last_event"] = None if event is None else {
+        "photo_id": event["photo_id"], "status": event["status"], "light_seen": event["light_seen"],
+        "error": event["error"], "age_sec": max(0.0, now - event["ts"])}
+
+    # The heartbeat is sent every 60 s. Down is judged after 10 minutes without one.
+    if not offline:
+        level, reason = _clock(dev["seen_at"], now, CAMERA_HEARTBEAT_WARN_SEC,
+                               CAMERA_HEARTBEAT_DOWN_SEC, "heartbeat")
+        # _device_view already added a heartbeat check with the ESP32 thresholds; replace it.
+        checks[:] = [c for c in checks if "heartbeat" not in c[1]]
+        checks.append((level, reason))
+
+    if offline or dev["seen_at"] is None:
+        return
+    if st.get("last_capture_status") == "failed":
+        checks.append(("warn", "Last photo failed" + (": " + event["error"] if event and event["error"] else "")))
+    nxt = st.get("next_capture_ts")
+    # Only while the timer is enabled: before that, photos are taken by hand and the schedule is idle.
+    if (st.get("timer_enabled") is True and nxt is not None and now > nxt + CAMERA_CAPTURE_LATE_SEC
+            and (last_ts is None or last_ts < nxt - 60)):
+        checks.append(("warn", "No photo for the {} scheduled photo".format(
+            time.strftime("%H:%M", time.localtime(nxt)))))
+    if st.get("disk_free_mb") is not None and st["disk_free_mb"] < CAMERA_MIN_FREE_MB:
+        checks.append(("warn", "Disk low: {:.1f} GB free".format(st["disk_free_mb"] / 1024)))
+    if st.get("clock_synced") is False:
+        checks.append(("warn", "Clock is not synced, so no photos are taken"))
+    if st.get("throttled") is True:
+        checks.append(("warn", "Throttled or under-voltage (check the power supply)"))
+    if (st.get("dark_streak") or 0) >= CAMERA_DARK_STREAK_WARN:
+        checks.append(("warn", "{} dark photos in a row: lights off, or the camera's light times are wrong".format(
+            int(st["dark_streak"]))))
+
+
 def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict:
     checks = []
     if dev["state"] == "offline":
@@ -308,6 +406,8 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
             checks.append(("warn", FAN_TACH_REASONS[view["tach"]]))
     elif kind == "humidifier":
         _humidifier_view(view, checks, dev, mqtt_connected, now)
+    elif kind == "camera":
+        _camera_view(view, checks, dev, now)
     elif kind == "sensor":
         view["reading_age_sec"] = None if dev["reading_at"] is None else now - dev["reading_at"]
         checks.append(_clock(dev["reading_at"], now, DEVICE_READING_WARN_SEC,
@@ -340,5 +440,5 @@ def _device_view(kind: str, dev: dict, mqtt_connected: bool, now: float) -> dict
 def snapshot(mqtt_connected: bool, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     with _lock:
-        devices = [_device_view(kind, _state[kind], mqtt_connected, now) for kind in ("pump", "sensor", "fan", "humidifier")]
+        devices = [_device_view(kind, _state[kind], mqtt_connected, now) for kind in ("pump", "sensor", "fan", "humidifier", "camera")]
     return {"now": now, "mqtt_connected": mqtt_connected, "devices": devices}

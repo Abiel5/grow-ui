@@ -26,6 +26,9 @@ HUMIDIFIER_CMD_TOPIC    = os.environ.get("HUMIDIFIER_CMD_TOPIC",    "esp32/humid
 HUMIDIFIER_RESP_TOPIC   = os.environ.get("HUMIDIFIER_RESP_TOPIC",   "esp32/humidifier/resp")
 HUMIDIFIER_STATUS_TOPIC = os.environ.get("HUMIDIFIER_STATUS_TOPIC", "esp32/humidifier/status")
 
+# The grow camera (a Raspberry Pi, not an ESP32) publishes its heartbeat and capture events here.
+CAMERA_STATUS_TOPIC = os.environ.get("CAMERA_STATUS_TOPIC", "growcam/status")
+
 # Highest speed (%) the Climate tab will send. The firmware accepts 100; 80 is the
 # project's working ceiling (about 2,300 RPM), enforced here and not by the firmware.
 FAN_MAX_SPEED = max(1, min(100, int(os.environ.get("FAN_MAX_SPEED", "80"))))
@@ -37,6 +40,15 @@ DEVICE_HEARTBEAT_WARN_SEC = int(os.environ.get("DEVICE_HEARTBEAT_WARN_SEC", "45"
 DEVICE_HEARTBEAT_DOWN_SEC = int(os.environ.get("DEVICE_HEARTBEAT_DOWN_SEC", "90"))
 DEVICE_READING_WARN_SEC   = int(os.environ.get("DEVICE_READING_WARN_SEC",   "90"))
 DEVICE_READING_DOWN_SEC   = int(os.environ.get("DEVICE_READING_DOWN_SEC",   "180"))
+
+# Grow camera. It sends a heartbeat every 60 s: amber after 3 minutes, red after 10. It is also
+# amber when a scheduled photo is more than 15 minutes late, the disk is under 2 GB, or two
+# photos in a row came out dark.
+CAMERA_HEARTBEAT_WARN_SEC = int(os.environ.get("CAMERA_HEARTBEAT_WARN_SEC", "180"))
+CAMERA_HEARTBEAT_DOWN_SEC = int(os.environ.get("CAMERA_HEARTBEAT_DOWN_SEC", "600"))
+CAMERA_CAPTURE_LATE_SEC   = int(os.environ.get("CAMERA_CAPTURE_LATE_SEC",   "900"))
+CAMERA_MIN_FREE_MB        = int(os.environ.get("CAMERA_MIN_FREE_MB",        "2048"))
+CAMERA_DARK_STREAK_WARN   = int(os.environ.get("CAMERA_DARK_STREAK_WARN",   "2"))
 
 # Dosing defaults — can move these to .env later if needed
 CALMAG_ML_PER_GAL  = float(os.environ.get("CALMAG_ML_PER_GAL", "3.8"))

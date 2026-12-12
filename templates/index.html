@@ -261,6 +261,43 @@
     .hist-table tr:hover td { background: #1a2333; }
     .hist-null { color: #4b5563; }
 
+
+    /* ── Grow records ── */
+    .grow-main { max-width: 960px; margin: 1.5rem auto; padding: 0 1rem; display: grid; gap: 1.2rem; }
+    .grow-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; align-items: start; }
+    .grow-msg { font-size: 0.85rem; min-height: 1.2rem; }
+    .grow-msg.ok { color: #4ade80; } .grow-msg.err { color: #f87171; }
+    .grow-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+    .grow-name { font-size: 1.05rem; font-weight: 600; }
+    .grow-sub { font-size: 0.8rem; color: #6b7280; margin-top: 0.15rem; }
+    .stage-badge { font-size: 0.75rem; font-weight: 600; padding: 0.25rem 0.65rem; border-radius: 999px; }
+    .stage-badge.veg { background: #14532d; color: #4ade80; }
+    .stage-badge.flower { background: #4a044e; color: #e879f9; }
+    .batch { border-top: 1px solid #374151; padding: 0.9rem 0; }
+    .batch:first-of-type { border-top: none; }
+    .batch-top { display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+    .batch-title { font-weight: 600; font-size: 0.95rem; }
+    .inline-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.55rem; font-size: 0.85rem; color: #9ca3af; }
+    .inline-row input, .inline-row select {
+      padding: 0.35rem 0.5rem; background: #111827; border: 1px solid #374151; border-radius: 6px;
+      color: #e5e7eb; font-size: 0.88rem; width: 6.5rem;
+    }
+    .inline-row input[type=text], .inline-row input[type=datetime-local] { width: auto; min-width: 9rem; }
+    .btn-small { padding: 0.35rem 0.8rem; font-size: 0.82rem; background: #374151; color: #e5e7eb; }
+    .btn-small:hover { background: #4b5563; }
+    .btn-flip { background: #86198f; color: #fff; }
+    .btn-flip:not(:disabled):hover { background: #a21caf; }
+    .reminder { background: #422006; color: #fbbf24; border-radius: 8px; padding: 0.7rem 0.9rem; font-size: 0.85rem; margin-top: 0.8rem; }
+    .event-row { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.5rem 0; border-top: 1px solid #111827; font-size: 0.85rem; }
+    .event-row:first-child { border-top: none; }
+    .event-type { font-weight: 600; color: #e5e7eb; }
+    .event-meta { color: #9ca3af; font-size: 0.78rem; }
+    .event-del { background: none; border: none; color: #6b7280; padding: 0 0.3rem; font-size: 1rem; cursor: pointer; }
+    .event-del:hover { color: #f87171; }
+    details.grow-fold > summary { cursor: pointer; font-size: 0.85rem; color: #9ca3af; margin: 0.4rem 0; }
+    @media (max-width: 700px) { .grow-cols { grid-template-columns: 1fr; } }
+    .muted { color: #6b7280; }
+
     /* ── Devices ── */
     .devices-main {
       max-width: 960px;
@@ -475,6 +512,7 @@
   <button class="tab-btn active" onclick="switchTab('pumps', this)">Pumps</button>
   <button class="tab-btn" onclick="switchTab('sensors', this)">Sensors</button>
   <button class="tab-btn" onclick="switchTab('climate', this)">Climate</button>
+  <button class="tab-btn" onclick="switchTab('grow', this)">Grow</button>
   <button class="tab-btn" onclick="switchTab('history', this)">History</button>
   <button class="tab-btn" onclick="switchTab('devices', this)">Devices</button>
 </div>
@@ -826,6 +864,64 @@
   </div>
 </div>
 
+<!-- ── Grow tab ──────────────────────────────────────────────────────────── -->
+<div id="grow-tab" class="tab-panel">
+  <div class="grow-main">
+    <div id="grow-msg" class="grow-msg"></div>
+
+    <div class="card">
+      <div class="card-title">Current grow</div>
+      <div id="grow-current"><span class="muted">Loading…</span></div>
+    </div>
+
+    <div class="grow-cols">
+      <div class="card">
+        <div class="card-title">Log an event</div>
+        <div class="field"><label for="ev-type">What happened</label><select id="ev-type" onchange="renderEventFields()"></select></div>
+        <div id="ev-fields"></div>
+        <div class="field"><label for="ev-time">When</label><input type="datetime-local" id="ev-time"></div>
+        <div class="field"><label for="ev-tent">Tent</label><select id="ev-tent"></select></div>
+        <div class="field"><label for="ev-batch">Batch (optional)</label><select id="ev-batch"></select></div>
+        <div class="field"><label for="ev-note">Note</label><input type="text" id="ev-note" maxlength="1000"></div>
+        <div class="actions"><button class="btn-send" onclick="submitEvent()">Log event</button></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Recent events</div>
+        <div id="grow-events"><span class="muted">Loading…</span></div>
+      </div>
+    </div>
+
+    <div class="grow-cols">
+      <div class="card">
+        <div class="card-title">Light schedule</div>
+        <div id="grow-lights"></div>
+        <details class="grow-fold"><summary>Change light times</summary>
+          <div class="field"><label for="ls-tent">Tent</label><select id="ls-tent"></select></div>
+          <div class="inline-row">On <input type="time" id="ls-on" value="18:00"> Off <input type="time" id="ls-off" value="10:00"></div>
+          <div class="field" style="margin-top:0.6rem"><label for="ls-from">From</label><input type="datetime-local" id="ls-from"></div>
+          <div class="actions"><button class="btn-small" onclick="saveLightSchedule()">Save light times</button></div>
+          <div class="reminder">The camera keeps its own copy of the light times. Update <code>[light]</code> in its config and run the schedule install on the camera Pi.</div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Equipment (optional)</div>
+        <div id="grow-equipment"></div>
+        <details class="grow-fold"><summary>Add equipment</summary>
+          <div class="inline-row">
+            <input type="text" id="eq-kind" placeholder="kind (light, probe…)">
+            <input type="text" id="eq-model" placeholder="model">
+            <input type="number" id="eq-watts" placeholder="watts" min="0" step="any">
+          </div>
+          <div class="field" style="margin-top:0.6rem"><label for="eq-tent">Tent</label><select id="eq-tent"></select></div>
+          <div class="actions"><button class="btn-small" onclick="saveEquipment()">Add</button></div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ── Devices tab ───────────────────────────────────────────────────────── -->
 <div id="devices-tab" class="tab-panel">
   <div class="devices-main">
@@ -848,6 +944,7 @@
     btn.classList.add('active');
     document.getElementById(name + '-tab').classList.add('active');
     if (name === 'history') loadHistory();
+    if (name === 'grow') loadGrow();
     devicesTabActive = (name === 'devices');
     climateTabActive = (name === 'climate');
     if (devicesTabActive || climateTabActive) loadDevices();
@@ -1411,9 +1508,9 @@
 
     let rows = devRow('Last heartbeat', ago(d.heartbeat_age_sec) || dim);
     rows += devRow('Uptime', uptime);
-    rows += devRow('Booted', booted);
+    if (d.id !== 'camera') rows += devRow('Booted', booted);
     rows += devRow('Wi-Fi signal', rssi, rssiCls);
-    rows += devRow('Memory', heap);
+    if (d.id !== 'camera') rows += devRow('Memory', heap);
     if (heapLow != null) rows += devRow('Lowest free memory', heapLow, heapLowCls);
     if (temp != null) rows += devRow('Chip temperature', temp, tempCls);
     rows += devRow('IP address', d.ip ? esc(d.ip) : dim);
@@ -1446,6 +1543,27 @@
       const link = {ok: ['OK', ''], waiting: ['Waiting', 'fair'], lost: ['Lost', 'fair']}[d.mcu_link];
       rows += devRow('Appliance link', link ? link[0] : dim, link ? link[1] : '');
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
+    } else if (d.id === 'camera') {
+      const lastOk = d.last_capture_status === 'ok', lastBad = d.last_capture_status === 'failed';
+      let last = dim;
+      if (d.last_capture_age_sec != null) {
+        last = `${ago(d.last_capture_age_sec)}, ${lastBad ? 'failed' : lastOk ? 'ok' : esc(d.last_capture_status || '')}`;
+        if (lastOk && d.last_event && d.last_event.light_seen === 0) last += ' (looked dark)';
+      }
+      rows += devRow('Last photo', last, lastBad ? 'weak' : '');
+      let next = dim;
+      if (d.next_capture_ts != null) {
+        next = new Date(d.next_capture_ts * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+        if (d.timer_enabled === false) next += ' (timer off)';
+      }
+      rows += devRow('Next photo', next);
+      rows += devRow('Waiting to sync', d.outbox_count != null ? String(d.outbox_count) : dim);
+      const gb = d.disk_free_mb != null ? (d.disk_free_mb / 1024).toFixed(1) + ' GB free' : null;
+      rows += devRow('Disk', gb || dim, d.disk_free_mb != null && d.disk_free_mb < 2048 ? 'weak' : '');
+      rows += devRow('Clock', d.clock_synced == null ? dim : d.clock_synced ? 'Synced' : 'Not synced', d.clock_synced === false ? 'weak' : '');
+      rows += devRow('Power', d.throttled == null ? dim : d.throttled ? 'Throttled' : 'OK', d.throttled ? 'weak' : '');
+      rows += devRow('Timer', d.timer_enabled == null ? dim : d.timer_enabled ? 'On' : 'Off');
+      if (d.dark_streak) rows += devRow('Dark photos in a row', String(d.dark_streak), d.dark_streak >= 2 ? 'fair' : '');
     } else if (d.id === 'sensor') {
       rows += devRow('Last reading', ago(d.reading_age_sec) || dim);
       const dots = (d.sensors || []).map(s => {
@@ -1821,6 +1939,326 @@
     const body = {target_humidity: parseInt(document.getElementById('hum-target').value, 10)};
     if (humTargetMode) body.mode = humTargetMode;
     sendHum(body, 'target');
+  }
+
+  // ── Grow records ──────────────────────────────────────────────────────────
+  // Grows, batches, the event log, light times and equipment. Everything is stored by the
+  // server in grow_history.db; times are sent as epoch seconds.
+  let growSnap = null;
+  let growMsgTimer = null;
+  let growFormsBuilt = false;
+
+  function growMsg(text, cls) {
+    const el = document.getElementById('grow-msg');
+    el.textContent = text;
+    el.className = 'grow-msg' + (cls ? ' ' + cls : '');
+    clearTimeout(growMsgTimer);
+    if (text) growMsgTimer = setTimeout(() => growMsg('', ''), 15000);
+  }
+
+  async function growPost(path, body) {
+    let resp, data = {};
+    try {
+      resp = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+      data = await resp.json();
+    } catch (e) {
+      if (!resp) throw new Error('Cannot reach grow-ui');
+    }
+    if (!resp.ok) throw new Error(data.error || ('Request failed (' + resp.status + ')'));
+    return data;
+  }
+
+  // Run an action, then reload. Errors show in the message line and change nothing.
+  async function growAct(fn, okText) {
+    try {
+      const out = await fn();
+      await loadGrow();
+      growMsg(okText || 'Saved', 'ok');
+      return out;
+    } catch (e) {
+      growMsg(e.message, 'err');
+      return null;
+    }
+  }
+
+  function localInputValue(d) {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  // Empty means "now": the server fills it in.
+  function tsFromInput(id) {
+    const v = document.getElementById(id).value;
+    if (!v) return null;
+    const t = new Date(v).getTime();
+    return isNaN(t) ? null : t / 1000;
+  }
+  function fmtWhen(ts) {
+    return new Date(ts * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+  }
+  function fmtDate(ts) {
+    return new Date(ts * 1000).toLocaleDateString([], {month: 'short', day: 'numeric', year: 'numeric'});
+  }
+  function tentOptions(selected) {
+    return growSnap.tents.map(t => `<option value="${esc(t.tent_id)}"${t.tent_id === selected ? ' selected' : ''}>${esc(t.name)}</option>`).join('');
+  }
+  function tentName(id) {
+    const t = growSnap && growSnap.tents.find(x => x.tent_id === id);
+    return t ? t.name : (id || '—');
+  }
+
+  async function loadGrow() {
+    try {
+      const resp = await fetch('/records');
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Could not load grow records');
+      growSnap = data;
+    } catch (e) {
+      growMsg(e.message, 'err');
+      return;
+    }
+    renderGrow();
+  }
+
+  function renderGrow() {
+    renderGrowCurrent();
+    renderEventForm();
+    renderGrowEvents();
+    renderGrowLights();
+    renderGrowEquipment();
+    ['ls-tent', 'eq-tent'].forEach(id => {
+      const el = document.getElementById(id);
+      const keep = el.value;
+      el.innerHTML = tentOptions(keep || 'big');
+    });
+  }
+
+  function renderGrowCurrent() {
+    const box = document.getElementById('grow-current');
+    const g = growSnap.grow;
+    if (!g) {
+      box.innerHTML = `<p class="grow-sub" style="margin-bottom:0.8rem">No grow is running. Start one to add plant batches.</p>
+        <div class="inline-row"><input type="text" id="new-grow-name" placeholder="Name, e.g. Spring 2027" style="min-width:14rem">
+        <button class="btn-send" onclick="startGrow()">Start grow</button></div>`;
+      return;
+    }
+    const batches = growSnap.batches.map(b => {
+      const others = growSnap.tents.filter(t => t.tent_id !== b.tent_id);
+      const harvest = b.harvest_ts ? localInputValue(new Date(b.harvest_ts * 1000)) : '';
+      return `<div class="batch">
+        <div class="batch-top">
+          <div><div class="batch-title">${b.strain ? esc(b.strain) : 'Batch ' + b.batch_id}</div>
+            <div class="grow-sub">${b.source ? esc(b.source) + ' · ' : ''}in ${esc(tentName(b.tent_id))}${b.days_in_tent != null ? ' for ' + b.days_in_tent + ' day' + (b.days_in_tent === 1 ? '' : 's') : ''}</div></div>
+        </div>
+        <div class="inline-row">Plants <input type="number" min="1" max="1000" id="pc-${b.batch_id}" value="${b.plant_count}">
+          <button class="btn-small" onclick="savePlantCount(${b.batch_id})">Save</button></div>
+        <div class="inline-row">Move to
+          <select id="mv-${b.batch_id}">${others.map(t => `<option value="${esc(t.tent_id)}">${esc(t.name)}</option>`).join('')}</select>
+          <button class="btn-small" onclick="transferBatch(${b.batch_id})"${others.length && b.tent_id ? '' : ' disabled'}>Transfer</button></div>
+        <details class="grow-fold"><summary>Harvest</summary>
+          <div class="inline-row">Harvested <input type="datetime-local" id="hv-ts-${b.batch_id}" value="${harvest}">
+            Wet g <input type="number" min="0" step="any" id="hv-wet-${b.batch_id}" value="${b.wet_g != null ? b.wet_g : ''}">
+            Dry g <input type="number" min="0" step="any" id="hv-dry-${b.batch_id}" value="${b.dry_g != null ? b.dry_g : ''}"></div>
+          <div class="inline-row">Quality <input type="text" id="hv-q-${b.batch_id}" style="min-width:16rem" value="${b.quality_notes ? esc(b.quality_notes) : ''}">
+            <button class="btn-small" onclick="saveHarvest(${b.batch_id})">Save harvest</button></div>
+        </details>
+      </div>`;
+    }).join('') || '<p class="grow-sub">No batches yet.</p>';
+
+    const sched = growSnap.light_schedule.find(s => s.tent_id === 'big');
+    const [oh, om] = sched ? sched.on_time.split(':').map(Number) : [6, 0];
+    const offDefault = sched ? `${String((oh + 12) % 24).padStart(2, '0')}:${String(om).padStart(2, '0')}` : '18:00';
+    box.innerHTML = `
+      <div class="grow-head">
+        <div><div class="grow-name">${esc(g.name)}</div>
+          <div class="grow-sub">started ${g.start_ts ? fmtDate(g.start_ts) : '—'}${g.notes ? ' · ' + esc(g.notes) : ''}</div></div>
+        <span class="stage-badge ${g.stage}">${g.stage === 'flower' ? 'Flower' : 'Veg'}</span>
+      </div>
+      <div style="margin-top:0.8rem">${batches}</div>
+      <details class="grow-fold"><summary>Add a batch</summary>
+        <div class="inline-row"><input type="text" id="nb-strain" placeholder="Strain" style="min-width:10rem">
+          <select id="nb-source"><option value="">source</option><option value="clone">clone</option><option value="seed">seed</option></select>
+          Plants <input type="number" id="nb-count" min="1" max="1000" value="1">
+          <select id="nb-tent">${tentOptions('big')}</select>
+          <button class="btn-send" onclick="addBatch()">Add</button></div>
+      </details>
+      <details class="grow-fold"><summary>${g.stage === 'flower' ? 'Flip again' : 'Flip to flower'}</summary>
+        <div class="inline-row">Lights on <input type="time" id="flip-on" value="${sched ? sched.on_time : '06:00'}">
+          off <input type="time" id="flip-off" value="${offDefault}">
+          <button class="btn-flip" onclick="flipGrow()">Flip</button></div>
+        <div class="grow-sub" style="margin-top:0.4rem">Logs the flip and starts these light times for the big tent. The time defaults to now.</div>
+      </details>
+      <div class="actions"><button class="btn-small" onclick="finishGrow(${g.grow_id})">Finish grow</button></div>
+      <div id="flip-reminder"></div>`;
+  }
+
+  function startGrow() {
+    const name = document.getElementById('new-grow-name').value.trim();
+    growAct(() => growPost('/grows', {name}), 'Grow started');
+  }
+  function finishGrow(id) {
+    if (!confirm('Finish this grow? Its batches leave their tents. This cannot be undone.')) return;
+    growAct(() => growPost('/grows/' + id + '/finish', {}), 'Grow finished');
+  }
+  function addBatch() {
+    growAct(() => growPost('/batches', {
+      grow_id: growSnap.grow.grow_id,
+      strain: document.getElementById('nb-strain').value,
+      source: document.getElementById('nb-source').value,
+      plant_count: document.getElementById('nb-count').value,
+      tent_id: document.getElementById('nb-tent').value,
+    }), 'Batch added');
+  }
+  function savePlantCount(id) {
+    growAct(() => growPost('/batches/' + id, {plant_count: document.getElementById('pc-' + id).value}), 'Plant count saved');
+  }
+  function saveHarvest(id) {
+    const body = {
+      harvest_ts: tsFromInput('hv-ts-' + id),
+      wet_g: document.getElementById('hv-wet-' + id).value,
+      dry_g: document.getElementById('hv-dry-' + id).value,
+      quality_notes: document.getElementById('hv-q-' + id).value,
+    };
+    growAct(() => growPost('/batches/' + id, body), 'Harvest saved');
+  }
+  function transferBatch(id) {
+    const to = document.getElementById('mv-' + id).value;
+    if (!confirm('Move this batch to the ' + tentName(to) + ' tent?')) return;
+    growAct(() => growPost('/transfer', {batch_id: id, to_tent: to}), 'Batch moved');
+  }
+  async function flipGrow() {
+    const on = document.getElementById('flip-on').value, off = document.getElementById('flip-off').value;
+    if (!confirm('Flip to flower with lights ' + on + ' to ' + off + '?')) return;
+    const out = await growAct(() => growPost('/flip', {on_time: on, off_time: off}), 'Flipped to flower');
+    if (out) {
+      // The camera works from its own copy of the light times, so it has to be told by hand.
+      document.getElementById('flip-reminder').innerHTML = `<div class="reminder">Update the camera's light times too: set <code>on</code> and <code>off</code> under <code>[light]</code> in <code>~/grow-cam-data/config.toml</code> on the camera Pi (${esc(on)} to ${esc(off)}), then run <code>capture.py schedule --install</code>.</div>`;
+    }
+  }
+
+  // ── Event form: built from the server's definition of each event type ──
+  function renderEventForm() {
+    const sel = document.getElementById('ev-type');
+    if (!growFormsBuilt) {
+      sel.innerHTML = growSnap.event_forms.filter(f => !f.button_only)
+        .map(f => `<option value="${esc(f.type)}">${esc(f.label)}</option>`).join('');
+      document.getElementById('ev-time').value = localInputValue(new Date());
+      growFormsBuilt = true;
+      renderEventFields();
+    }
+    const tent = document.getElementById('ev-tent');
+    tent.innerHTML = tentOptions(tent.value || 'big');
+    const batch = document.getElementById('ev-batch');
+    const keep = batch.value;
+    batch.innerHTML = '<option value="">none</option>' + growSnap.batches.map(b =>
+      `<option value="${b.batch_id}">${b.strain ? esc(b.strain) : 'Batch ' + b.batch_id}</option>`).join('');
+    batch.value = keep;
+  }
+
+  function currentForm() {
+    return growSnap.event_forms.find(f => f.type === document.getElementById('ev-type').value);
+  }
+
+  function renderEventFields() {
+    const form = currentForm();
+    document.getElementById('ev-fields').innerHTML = form.fields.map(f => {
+      const id = 'evf-' + f.name;
+      const label = f.name.replace(/_/g, ' ') + (f.required ? '' : ' (optional)');
+      let input;
+      if (f.kind === 'enum') {
+        input = `<select id="${id}">${f.required ? '' : '<option value=""></option>'}${f.choices.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>`;
+      } else if (f.kind === 'num' || f.kind === 'int') {
+        input = `<input type="number" id="${id}" min="${f.min}" max="${f.max}" step="${f.kind === 'int' ? 1 : 'any'}">`;
+      } else if (f.kind === 'hhmm') {
+        input = `<input type="time" id="${id}">`;
+      } else if (f.kind === 'ts') {
+        input = `<input type="datetime-local" id="${id}">`;
+      } else {
+        input = `<input type="text" id="${id}" maxlength="${f.max_len || 200}">`;
+      }
+      return `<div class="field"><label for="${id}">${esc(label)}</label>${input}</div>`;
+    }).join('');
+  }
+
+  function submitEvent() {
+    const form = currentForm();
+    const data = {};
+    form.fields.forEach(f => {
+      const v = document.getElementById('evf-' + f.name).value;
+      if (v === '') return;
+      data[f.name] = f.kind === 'ts' ? tsFromInput('evf-' + f.name) : v;
+    });
+    const body = {
+      type: form.type, data,
+      ts: tsFromInput('ev-time'),
+      tent_id: document.getElementById('ev-tent').value,
+      batch_id: document.getElementById('ev-batch').value || null,
+      note: document.getElementById('ev-note').value,
+    };
+    growAct(() => growPost('/events', body), form.label + ' logged').then(out => {
+      if (out) {
+        document.getElementById('ev-note').value = '';
+        renderEventFields();
+        document.getElementById('ev-time').value = localInputValue(new Date());
+      }
+    });
+  }
+
+  function describeEvent(e) {
+    const d = e.data || {};
+    const bits = [];
+    Object.keys(d).forEach(k => {
+      let v = d[k];
+      if (k.endsWith('_ts')) v = fmtWhen(v);
+      bits.push(k.replace(/_/g, ' ') + ' ' + v);
+    });
+    return bits.join(', ');
+  }
+
+  function renderGrowEvents() {
+    const box = document.getElementById('grow-events');
+    if (!growSnap.events.length) { box.innerHTML = '<span class="muted">Nothing logged yet.</span>'; return; }
+    box.innerHTML = growSnap.events.map(e => `<div class="event-row">
+      <div><div class="event-type">${esc(e.label)}</div>
+        <div class="event-meta">${fmtWhen(e.ts)} · ${esc(tentName(e.tent_id))}${describeEvent(e) ? ' · ' + esc(describeEvent(e)) : ''}</div>
+        ${e.note ? `<div class="event-meta">${esc(e.note)}</div>` : ''}</div>
+      ${e.deletable ? `<button class="event-del" title="Delete this entry" onclick="deleteEvent(${e.event_id})">×</button>` : ''}
+    </div>`).join('');
+  }
+  function deleteEvent(id) {
+    if (!confirm('Delete this log entry?')) return;
+    growAct(() => growPost('/events/' + id + '/delete', {}), 'Entry deleted');
+  }
+
+  function renderGrowLights() {
+    const box = document.getElementById('grow-lights');
+    box.innerHTML = growSnap.light_schedule.map(s => `<div class="dev-row"><span class="k">${esc(tentName(s.tent_id))}</span>
+      <span class="v">${esc(s.on_time)} to ${esc(s.off_time)} (${s.hours} h)</span></div>`).join('')
+      || '<span class="muted">No light times set.</span>';
+    const from = document.getElementById('ls-from');
+    if (!from.value) from.value = localInputValue(new Date());
+  }
+  function saveLightSchedule() {
+    growAct(() => growPost('/light_schedule', {
+      tent_id: document.getElementById('ls-tent').value,
+      on_time: document.getElementById('ls-on').value,
+      off_time: document.getElementById('ls-off').value,
+      effective_from: tsFromInput('ls-from'),
+    }), 'Light times saved');
+  }
+
+  function renderGrowEquipment() {
+    const box = document.getElementById('grow-equipment');
+    box.innerHTML = growSnap.equipment.map(q => `<div class="dev-row"><span class="k">${esc(q.kind || 'item')}${q.model ? ' · ' + esc(q.model) : ''}</span>
+      <span class="v">${q.watts != null ? q.watts + ' W' : ''}${q.removed_ts ? ' (removed)' : ''}</span></div>`).join('')
+      || '<span class="muted">None added. Nothing depends on this.</span>';
+  }
+  function saveEquipment() {
+    growAct(() => growPost('/equipment', {
+      kind: document.getElementById('eq-kind').value,
+      model: document.getElementById('eq-model').value,
+      watts: document.getElementById('eq-watts').value,
+      tent_id: document.getElementById('eq-tent').value,
+    }), 'Equipment added');
   }
 
   setInterval(() => { if (devicesTabActive || climateTabActive) loadDevices(); }, 5000);
