@@ -12,8 +12,8 @@ On the hydroponics Pi:
 sudo cp -a /etc/mosquitto /etc/mosquitto.bak-$(date +%Y%m%d)
 
 # 2. Install the rules (from a checkout of this repo)
-sudo cp deploy/mosquitto/acl /etc/mosquitto/acl
-sudo chown mosquitto: /etc/mosquitto/acl && sudo chmod 640 /etc/mosquitto/acl
+# Same owner and mode as /etc/mosquitto/passwd, so the broker can certainly read it
+sudo install -o root -g root -m 644 deploy/mosquitto/acl /etc/mosquitto/acl
 
 # 3. Create the camera's login. You choose the password and type it at the prompt.
 sudo mosquitto_passwd /etc/mosquitto/passwd growcam
