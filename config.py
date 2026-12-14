@@ -28,6 +28,8 @@ HUMIDIFIER_STATUS_TOPIC = os.environ.get("HUMIDIFIER_STATUS_TOPIC", "esp32/humid
 
 # The grow camera (a Raspberry Pi, not an ESP32) publishes its heartbeat and capture events here.
 CAMERA_STATUS_TOPIC = os.environ.get("CAMERA_STATUS_TOPIC", "growcam/status")
+# The live view server on the camera Pi. grow-ui relays it to the browser.
+CAMERA_LIVE_URL = os.environ.get("CAMERA_LIVE_URL", "http://growcam.local:8000").rstrip("/")
 
 # Highest speed (%) the Climate tab will send. The firmware accepts 100; 80 is the
 # project's working ceiling (about 2,300 RPM), enforced here and not by the firmware.

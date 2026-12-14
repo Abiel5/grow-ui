@@ -54,6 +54,8 @@ vanilla-JS single page (no framework), SQLite.
 - `devices.py` — in-memory health of the four ESP32s and the grow camera (heartbeats, sensor pass/fail, last
   batch, fan speed and tach state, humidifier state), judged against the `DEVICE_*` thresholds; feeds the
   Devices tab
+- `camera_live.py` — relays the grow camera's live view (status, video, stop) behind the login
+- `templates/_live_view.html` — the Live view card at the top of the Devices tab, with its script
 - `fan.py` — fan command validation, publishing, and matching replies to requests
 - `humidifier.py` — the same for the humidifier
 - `templates/index.html` — the whole UI (Pumps, Sensors, Climate, Grow, History, Devices tabs)
@@ -88,6 +90,7 @@ vanilla-JS single page (no framework), SQLite.
 | `POST /equipment` | Add or change a piece of equipment (optional) |
 | `GET /devices` | Live status of the four controllers and the camera, with ages measured on the server |
 | `GET /stream` | SSE stream of all MQTT traffic |
+| `GET /camera/live`, `GET /camera/live/stream`, `POST /camera/live/stop` | Live view: whether it may start, the MJPEG video, and stop. The camera Pi decides; grow-ui only relays |
 
 ## MQTT
 
@@ -178,6 +181,11 @@ and power state, and the timer. Status rules, with thresholds in `config.py`:
 - **warn:** the last photo failed, a scheduled photo is more than 15 minutes late (only while the
   camera's timer is enabled), free disk is under 2 GB, the clock is not synced, the Pi is throttled,
   or two photos in a row were dark.
+
+The **Live view** card shows video from the camera Pi's `live.py` server (`CAMERA_LIVE_URL`,
+default `http://growcam.local:8000`), not over MQTT. The camera Pi refuses to start it close to a
+photo and ends it before one; do not add rules on this side that could disagree. Leaving the
+Devices tab stops it.
 
 The camera connects with the shared `mqttclient` login. Access rules for a separate, restricted
 `growcam` login are prepared in `deploy/mosquitto/` but not applied. `docs/mqtt_clients.md` lists every client.

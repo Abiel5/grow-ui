@@ -11,6 +11,7 @@ import secrets
 
 from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, url_for
 
+import camera_live
 import devices
 import fan
 import grow_records
@@ -504,6 +505,33 @@ def equipment_save():
 @login_required
 def devices_status():
     return jsonify(devices.snapshot(_mqtt_connected))
+
+
+@app.route("/camera/live")
+@login_required
+def camera_live_status():
+    return jsonify(camera_live.status())
+
+
+@app.route("/camera/live/stream")
+@login_required
+def camera_live_stream():
+    code, result = camera_live.open_stream(request.args.get("id", "")[:32])
+    if code != 200:
+        return jsonify(result), code
+    response = Response(
+        camera_live.relay(result),
+        content_type=result.headers.get("Content-Type"),
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+    response.call_on_close(result.close)
+    return response
+
+
+@app.route("/camera/live/stop", methods=["POST"])
+@login_required
+def camera_live_stop():
+    return jsonify({"ok": camera_live.stop()})
 
 
 def _publish_unretained(topic: str, payload: str) -> bool:

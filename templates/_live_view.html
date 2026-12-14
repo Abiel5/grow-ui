@@ -1,0 +1,110 @@
+<div class="card live-card">
+  <div class="card-title">Live view</div>
+  <div class="live-bar">
+    <button type="button" id="live-btn" class="btn-send" disabled>Start live view</button>
+    <span id="live-note" class="muted">Checking the camera…</span>
+  </div>
+  <img id="live-img" alt="Live view of the canopy" hidden>
+</div>
+<style>
+  .live-card { margin-bottom: 1.2rem; }
+  .live-bar { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+  #live-note { font-size: 0.85rem; }
+  #live-img { display: block; width: 100%; margin-top: 0.9rem; border-radius: 8px; background: #000; aspect-ratio: 4 / 3; }
+  #live-img[hidden] { display: none; }
+</style>
+<script>
+  // The camera Pi enforces the photo rules. This only shows what it says and asks before
+  // starting when a photo is close.
+  (() => {
+    const btn = document.getElementById('live-btn');
+    const note = document.getElementById('live-note');
+    const img = document.getElementById('live-img');
+    let cam = null, camAt = 0, streamId = null, startedAt = 0, polling = false;
+    let lastMessage = '', lastMessageAt = 0;
+
+    const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const since = () => (Date.now() - camAt) / 1000;
+    const tabOpen = () => document.getElementById('devices-tab').classList.contains('active');
+
+    async function poll() {
+      if (polling) return;
+      polling = true;
+      try {
+        const resp = await fetch('/camera/live', {cache: 'no-store'});
+        cam = await resp.json();
+      } catch (e) {
+        cam = {state: 'unavailable', reason: 'Cannot reach grow-ui.'};
+      }
+      camAt = Date.now();
+      polling = false;
+      // The stream takes a few seconds to appear in the status after it is asked for.
+      if (streamId && Date.now() - startedAt > 8000) {
+        if (cam.stream_id && cam.stream_id !== streamId) end('The live view was opened somewhere else.', false);
+        else if (!cam.streaming) end('The live view has stopped.', false);
+      }
+      render();
+    }
+
+    function render() {
+      btn.textContent = streamId ? 'Stop' : 'Start live view';
+      btn.className = streamId ? 'btn-stop' : 'btn-send';
+      if (streamId) {
+        btn.disabled = false;
+        note.textContent = cam && cam.streaming && cam.stream_id === streamId
+          ? `Stops in ${clock(Math.max(0, cam.stops_in_s - since()))}. Next photo at ${cam.next_photo}.`
+          : 'Starting the camera…';
+        return;
+      }
+      const state = cam ? cam.state : 'unavailable';
+      btn.disabled = state !== 'ready' && state !== 'warn';
+      const message = Date.now() - lastMessageAt < 8000 ? lastMessage + ' ' : '';
+      if (!cam) note.textContent = 'Checking the camera…';
+      else if (state === 'ready') note.textContent = `${message}Next photo at ${cam.next_photo}.`;
+      else if (state === 'warn') note.textContent = `${message}${cam.reason} A live view started now stops in ${clock(cam.run_s)}.`;
+      else if (state === 'blocked') note.textContent = `${message}${cam.reason} Try again in ${clock(Math.max(0, cam.retry_in_s - since()))}.`;
+      else note.textContent = message + (cam.reason || 'The camera is not reachable.');
+    }
+
+    function end(message, tellCamera) {
+      streamId = null;
+      img.removeAttribute('src');
+      img.hidden = true;
+      lastMessage = message;
+      lastMessageAt = Date.now();
+      if (tellCamera) fetch('/camera/live/stop', {method: 'POST'}).catch(() => {});
+    }
+
+    btn.addEventListener('click', async () => {
+      if (streamId) { end('', true); render(); return; }
+      btn.disabled = true;
+      await poll();
+      if (!cam || (cam.state !== 'ready' && cam.state !== 'warn')) return;
+      if (cam.state === 'warn' && !confirm(`A photo is due at ${cam.next_photo}. The live view will stop in ${clock(cam.run_s)}. Start anyway?`)) {
+        render();
+        return;
+      }
+      streamId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      startedAt = Date.now();
+      lastMessage = '';
+      img.hidden = false;
+      img.src = '/camera/live/stream?id=' + streamId;
+      render();
+    });
+
+    img.addEventListener('error', () => {
+      if (!streamId) return;
+      end('The live view could not start or lost the camera.', false);
+      poll();
+    });
+
+    setInterval(() => {
+      if (!tabOpen()) {
+        if (streamId) end('', true);
+        return;
+      }
+      if (since() >= (streamId ? 2 : 5)) poll();
+      else render();
+    }, 1000);
+  })();
+</script>
