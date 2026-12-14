@@ -17,7 +17,7 @@ Topic names and message shapes are defined in each firmware's contract document 
 | Pump controller (`esp32-pump-01`) | Feather ESP32 v2 | `mqttclient` | `esp32/pump/resp`, `esp32/pump/status` | `esp32/pump/cmd` | `esp32/pump/status` | `include/secrets.h` in the firmware project, not in git |
 | Sensor controller (`esp32-sensor-01`) | Feather ESP32 v2 | `mqttclient` | `esp32/sensors/resp`, `esp32/sensors/status` | `esp32/sensors/cmd` | `esp32/sensors/status` | `include/secrets.h`, not in git |
 | Fan controller (`esp32-fan-01`) | ESP32 DevKit | `mqttclient` | `esp32/fan/resp`, `esp32/fan/status` | `esp32/fan/cmd` | `esp32/fan/status` | `include/secrets.h`, not in git |
-| Humidifier module (`esp32-humidifier-01`) | ESP32-SOLO-1C in the humidifier | `mqttclient` | `esp32/humidifier/resp`, `esp32/humidifier/status` | `esp32/humidifier/cmd` | `esp32/humidifier/status` | `include/secrets.h`, not in git |
+| Humidifier module (`esp32-humidifier-01`) | ESP32-SOLO-1C in the humidifier | `mqttclient` | `esp32/humidifier/resp`, `esp32/humidifier/status` | `esp32/humidifier/cmd`, `esp32/sensors/status` (tent humidity) | `esp32/humidifier/status` | `include/secrets.h`, not in git |
 | Grow camera (`growcam`) | camera Pi | `mqttclient` | `growcam/status` | nothing | `growcam/status` | `~/grow-cam-data/mqtt.toml` on the camera Pi (mode 600), not in git |
 
 ## Notes
