@@ -55,7 +55,8 @@ vanilla-JS single page (no framework), SQLite.
   batch, fan speed and tach state, humidifier state), judged against the `DEVICE_*` thresholds; feeds the
   Devices tab
 - `camera_live.py` — relays the grow camera's live view (status, video, stop) behind the login
-- `templates/_live_view.html` — the Live view card at the top of the Devices tab, with its script
+- `templates/_live_view.html` — the live view controls and their script. No tracked page includes it;
+  a part of the page that is kept outside git does, on the grow camera's card
 - `fan.py` — fan command validation, publishing, and matching replies to requests
 - `humidifier.py` — the same for the humidifier
 - `templates/index.html` — the whole UI (Pumps, Sensors, Climate, Grow, History, Devices tabs)
@@ -182,10 +183,10 @@ and power state, and the timer. Status rules, with thresholds in `config.py`:
   camera's timer is enabled), free disk is under 2 GB, the clock is not synced, the Pi is throttled,
   or two photos in a row were dark.
 
-The **Live view** card shows video from the camera Pi's `live.py` server (`CAMERA_LIVE_URL`,
+The **live view** shows video from the camera Pi's `live.py` server (`CAMERA_LIVE_URL`,
 default `http://growcam.local:8000`), not over MQTT. The camera Pi refuses to start it close to a
-photo and ends it before one; do not add rules on this side that could disagree. Leaving the
-Devices tab stops it.
+photo and ends it before one; do not add rules on this side that could disagree. It stops as soon
+as it is no longer on screen.
 
 The camera connects with the shared `mqttclient` login. Access rules for a separate, restricted
 `growcam` login are prepared in `deploy/mosquitto/` but not applied. `docs/mqtt_clients.md` lists every client.

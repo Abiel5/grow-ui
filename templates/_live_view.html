@@ -1,5 +1,6 @@
-<div class="card live-card">
-  <div class="card-title">Live view</div>
+<!-- The grow camera's live view. Include it wherever it should appear; it stops itself as soon as
+     it is no longer on screen. -->
+<div id="live-view" hidden>
   <div class="live-bar">
     <button type="button" id="live-btn" class="btn-send" disabled>Start live view</button>
     <span id="live-note" class="muted">Checking the camera…</span>
@@ -7,16 +8,17 @@
   <img id="live-img" alt="Live view of the canopy" hidden>
 </div>
 <style>
-  .live-card { margin-bottom: 1.2rem; }
+  #live-view[hidden] { display: none; }
   .live-bar { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
   #live-note { font-size: 0.85rem; }
-  #live-img { display: block; width: 100%; margin-top: 0.9rem; border-radius: 8px; background: #000; aspect-ratio: 4 / 3; }
+  #live-img { display: block; width: 100%; margin-top: 0.7rem; border-radius: 8px; background: #000; aspect-ratio: 4 / 3; }
   #live-img[hidden] { display: none; }
 </style>
 <script>
   // The camera Pi enforces the photo rules. This only shows what it says and asks before
   // starting when a photo is close.
   (() => {
+    const root = document.getElementById('live-view');
     const btn = document.getElementById('live-btn');
     const note = document.getElementById('live-note');
     const img = document.getElementById('live-img');
@@ -25,7 +27,7 @@
 
     const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     const since = () => (Date.now() - camAt) / 1000;
-    const tabOpen = () => document.getElementById('devices-tab').classList.contains('active');
+    const onScreen = () => root.getClientRects().length > 0;
 
     async function poll() {
       if (polling) return;
@@ -99,7 +101,7 @@
     });
 
     setInterval(() => {
-      if (!tabOpen()) {
+      if (!onScreen()) {
         if (streamId) { end('', true); render(); }
         return;
       }
