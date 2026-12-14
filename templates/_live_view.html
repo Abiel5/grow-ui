@@ -100,7 +100,7 @@
 
     setInterval(() => {
       if (!tabOpen()) {
-        if (streamId) end('', true);
+        if (streamId) { end('', true); render(); }
         return;
       }
       if (since() >= (streamId ? 2 : 5)) poll();
