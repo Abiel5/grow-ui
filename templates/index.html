@@ -32,6 +32,16 @@
     }
     #mqtt-status.connected    { background: #14532d; color: #4ade80; }
     #mqtt-status.disconnected { background: #450a0a; color: #f87171; }
+    .mycodo-link {
+      font-size: 0.75rem;
+      padding: 0.25rem 0.6rem;
+      border-radius: 6px;
+      background: #374151;
+      color: #9ca3af;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .mycodo-link:hover { color: #e5e7eb; }
 
     /* ── Tabs ── */
     .tab-bar {
@@ -502,6 +512,7 @@
   <h1>Grow UI</h1>
   <div style="display:flex;align-items:center;gap:0.75rem">
     <span id="mqtt-status" class="disconnected">MQTT: connecting…</span>
+    <a class="mycodo-link" href="https://{{ request.host.rsplit(':', 1)[0] }}{{ mycodo_path }}" target="_blank" rel="noopener">Mycodo ↗</a>
     <form method="POST" action="/logout" style="margin:0">
       <button type="submit" style="padding:0.25rem 0.6rem;font-size:0.75rem;background:#374151;color:#9ca3af;border:none;border-radius:6px;cursor:pointer">Sign out</button>
     </form>

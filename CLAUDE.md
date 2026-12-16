@@ -216,6 +216,7 @@ never raises: a failed write is silent.
 | `MQTT_HOST` / `MQTT_PORT` | `10.0.0.232` / `1883` | Broker |
 | `MQTT_USER` / `MQTT_PASS` | — | Broker credentials |
 | `UI_USER` / `UI_PASS` | `admin` / — | Web UI login |
+| `MYCODO_DASHBOARD_PATH` | `/dashboard/<Grow dashboard ID>` | Page the header's Mycodo link opens, over https on the same host as grow-ui. The ID changes if the dashboard is deleted and remade |
 | `CALMAG_ML_PER_GAL` | `3.8` | Cal-Mag rate |
 | `DEFAULT_STRENGTH` | `0.33` | Default strength factor |
 | `DELAY_CALMAG_SEC` | `600` | Mixing delay after Cal-Mag |

@@ -6,6 +6,11 @@ load_dotenv()
 UI_USER      = os.environ.get("UI_USER", "admin")
 UI_PASS      = os.environ.get("UI_PASS", "")
 
+# The header link to Mycodo opens this page on the same host as grow-ui. The ID is the
+# "Grow" dashboard; set it to /dashboard to open Mycodo's default dashboard instead.
+MYCODO_DASHBOARD_PATH = os.environ.get(
+    "MYCODO_DASHBOARD_PATH", "/dashboard/43445657-f0e4-4740-97ad-cff4011f5fbc")
+
 MQTT_HOST         = os.environ.get("MQTT_HOST", "10.0.0.232")
 MQTT_PORT         = int(os.environ.get("MQTT_PORT", "1883"))
 MQTT_USER         = os.environ.get("MQTT_USER", "")

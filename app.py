@@ -39,6 +39,7 @@ from config import (
     MQTT_RESP_TOPIC,
     MQTT_STATUS_TOPIC,
     MQTT_USER,
+    MYCODO_DASHBOARD_PATH,
     NUTRIENT_LOW_FRACTION,
     SENSOR_CMD_TOPIC,
     SENSOR_RESP_TOPIC,
@@ -300,6 +301,7 @@ def index():
         default_strength=DEFAULT_STRENGTH,
         pumps=pumps,
         fan_max_speed=FAN_MAX_SPEED,
+        mycodo_path=MYCODO_DASHBOARD_PATH,
         delays={
             "calmag": DELAY_CALMAG_SEC,
             "micro":  DELAY_MICRO_SEC,
