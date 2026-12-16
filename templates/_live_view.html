@@ -4,14 +4,27 @@
   <div class="live-bar">
     <button type="button" id="live-btn" class="btn-send" disabled>Start live view</button>
     <span id="live-note" class="muted">Checking the camera…</span>
+    <span id="live-zoom" hidden>
+      <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+      <button type="button" data-zoom="reset" aria-label="Show the whole picture">1×</button>
+      <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+    </span>
   </div>
-  <img id="live-img" alt="Live view of the canopy" hidden>
+  <div id="live-frame" title="Scroll or pinch to zoom, drag to move, double-click to jump in and out" hidden>
+    <img id="live-img" alt="Live view of the canopy" draggable="false" hidden>
+  </div>
 </div>
 <style>
   #live-view[hidden] { display: none; }
   .live-bar { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
   #live-note { font-size: 0.85rem; }
-  #live-img { display: block; width: 100%; margin-top: 0.7rem; border-radius: 8px; background: #000; aspect-ratio: 4 / 3; }
+  #live-zoom { display: flex; gap: 4px; margin-left: auto; }
+  #live-zoom[hidden], #live-frame[hidden] { display: none; }
+  #live-zoom button { min-width: 2.6rem; background: #374151; color: #e5e7eb; border: 0; border-radius: 6px; padding: 0.3rem 0.6rem; cursor: pointer; font-variant-numeric: tabular-nums; }
+  #live-frame { margin-top: 0.7rem; overflow: hidden; border-radius: 8px; background: #000; touch-action: pan-x pan-y; }
+  #live-frame.zoomed { cursor: grab; touch-action: none; }
+  #live-frame.zoomed:active { cursor: grabbing; }
+  #live-img { display: block; width: 100%; aspect-ratio: 4 / 3; transform-origin: 0 0; user-select: none; }
   #live-img[hidden] { display: none; }
 </style>
 <script>
@@ -68,10 +81,85 @@
       else note.textContent = message + (cam.reason || 'The camera is not reachable.');
     }
 
+    // Zoom is done here in the browser, on the picture the camera already sends.
+    const frame = document.getElementById('live-frame');
+    const zoomBar = document.getElementById('live-zoom');
+    const zoomLevel = zoomBar.querySelector('[data-zoom="reset"]');
+    const MAX_ZOOM = 4;
+    let zoom = 1, panX = 0, panY = 0;
+    const pointers = new Map();
+
+    function draw() {
+      panX = Math.min(0, Math.max(frame.clientWidth * (1 - zoom), panX));
+      panY = Math.min(0, Math.max(frame.clientHeight * (1 - zoom), panY));
+      img.style.transform = zoom > 1 ? `translate(${panX}px, ${panY}px) scale(${zoom})` : '';
+      frame.classList.toggle('zoomed', zoom > 1);
+      zoomLevel.textContent = `${Math.round(zoom * 10) / 10}×`;
+    }
+
+    // Keeps whatever is under (x, y) in the frame where it is.
+    function zoomAt(next, x = frame.clientWidth / 2, y = frame.clientHeight / 2) {
+      next = Math.min(MAX_ZOOM, Math.max(1, next));
+      panX = x - (x - panX) * next / zoom;
+      panY = y - (y - panY) * next / zoom;
+      zoom = next;
+      draw();
+    }
+
+    function showPicture(on) {
+      img.hidden = frame.hidden = zoomBar.hidden = !on;
+      pointers.clear();
+      zoom = 1;
+      draw();
+    }
+
+    const at = e => {
+      const box = frame.getBoundingClientRect();
+      return [e.clientX - box.left, e.clientY - box.top];
+    };
+    const spread = () => {
+      const [a, b] = [...pointers.values()];
+      return {x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, size: Math.hypot(a[0] - b[0], a[1] - b[1])};
+    };
+
+    frame.addEventListener('wheel', e => {
+      e.preventDefault();
+      const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomAt(zoom * Math.exp(-pixels * 0.0015), ...at(e));
+    }, {passive: false});
+    frame.addEventListener('dblclick', e => zoomAt(zoom > 1 ? 1 : 2, ...at(e)));
+    frame.addEventListener('pointerdown', e => {
+      frame.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, at(e));
+    });
+    frame.addEventListener('pointermove', e => {
+      const from = pointers.get(e.pointerId);
+      if (!from) return;
+      const to = at(e);
+      const before = pointers.size === 2 ? spread() : null;
+      pointers.set(e.pointerId, to);
+      if (pointers.size === 1) {
+        panX += to[0] - from[0];
+        panY += to[1] - from[1];
+        draw();
+      } else if (before && before.size) {
+        const after = spread();
+        panX += after.x - before.x;
+        panY += after.y - before.y;
+        zoomAt(zoom * after.size / before.size, after.x, after.y);
+      }
+    });
+    ['pointerup', 'pointercancel'].forEach(t => frame.addEventListener(t, e => pointers.delete(e.pointerId)));
+    zoomBar.addEventListener('click', e => {
+      const step = e.target.dataset.zoom;
+      if (step) zoomAt(step === 'in' ? zoom * 1.5 : step === 'out' ? zoom / 1.5 : 1);
+    });
+    window.addEventListener('resize', draw);
+
     function end(message, tellCamera) {
       streamId = null;
       img.removeAttribute('src');
-      img.hidden = true;
+      showPicture(false);
       lastMessage = message;
       lastMessageAt = Date.now();
       if (tellCamera) fetch('/camera/live/stop', {method: 'POST'}).catch(() => {});
@@ -89,8 +177,8 @@
       streamId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       startedAt = Date.now();
       lastMessage = '';
-      img.hidden = false;
-      img.src = '/camera/live/stream?id=' + streamId;
+      showPicture(true);
+      img.src ='/camera/live/stream?id=' + streamId;
       render();
     });
 
