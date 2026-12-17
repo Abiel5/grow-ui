@@ -26,9 +26,11 @@ to the topics it needs. The client list is in `mqtt_clients.md`, the rules are i
 - [x] Mosquitto is 2.0.11-1.2+deb12u2, the newest Debian bookworm package. Debian's security
       tracker still lists CVE-2026-130491 and CVE-2026-126763 as open for it.
 - [x] Port 1883 is not forwarded on the router (confirmed 2026-12-16).
-- [ ] Decide whether Tailscale access to 1883 is wanted. The broker listens on all interfaces, and
-      no client connected over Tailscale in the week of logs. To close it, use two listeners, the
-      LAN address and `127.0.0.1`: some of Mycodo's connections use `localhost`.
+- [x] Tailscale access to 1883 is left open (decided 2026-12-16): the tunnel is encrypted, each login
+      is limited to its topics, only the owner's devices are on the tailnet, and nothing is shared
+      to the internet. Closing it by listener would need two listeners, the LAN address and
+      `127.0.0.1` (some of Mycodo's connections use `localhost`), and a LAN-address listener can
+      fail to bind at boot because the broker starts before the network is guaranteed up.
 
 ## Phase 1: turn the rules on
 

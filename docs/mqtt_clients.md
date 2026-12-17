@@ -40,7 +40,8 @@ the `growui` login.
 
 - The broker refuses connections with no login, and its access rules are on: each login can use only
   the topics in the table above, for example `growcam` can only publish to `growcam/status`.
-- The broker listens on all of the Pi's network interfaces, including Tailscale, without TLS.
+- The broker listens on all of the Pi's network interfaces, including Tailscale (left open on
+  purpose; the Tailscale tunnel is encrypted), without TLS of its own.
 - Commands are published without the retain flag, so a client that reconnects is not sent an old
   command. Only the `status` topics hold retained messages.
 - Mycodo's topics are set per input, output and action. If they are changed in Mycodo, this file
