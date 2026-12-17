@@ -1,14 +1,69 @@
 # Mosquitto access rules for the grow system.
 #
-# Once an acl_file is enabled it applies to every user. A user with no entry here can do
-# nothing, so the rule for the shared login must stay in the same change as any new user.
+# "write" lets a client publish. "read" lets it receive. Once an acl_file is enabled it applies
+# to every user, and a user with no entry here can do nothing.
+#
+# The broker does not report a refusal to the client. A refused publish is dropped, and a
+# subscription without a matching read rule is accepted but never receives anything.
 
-# The shared login used by grow-ui, Mycodo and the four ESP32 controllers (pump, sensor, fan,
-# humidifier). Full access, exactly as before the file existed.
-user mqttclient
-topic readwrite #
-topic read $SYS/#
+# Pump controller
+user pump-esp
+topic read esp32/pump/cmd
+topic write esp32/pump/resp
+topic write esp32/pump/status
 
-# The grow camera. It only publishes its heartbeat and capture events, and reads nothing.
+# Sensor controller
+user sensor-esp
+topic read esp32/sensors/cmd
+topic write esp32/sensors/resp
+topic write esp32/sensors/status
+
+# Fan controller
+user fan-esp
+topic read esp32/fan/cmd
+topic write esp32/fan/resp
+topic write esp32/fan/status
+
+# Humidifier module. It reads the sensor readings for its tent humidity cut-off.
+user humidifier-esp
+topic read esp32/humidifier/cmd
+topic read esp32/sensors/status
+topic write esp32/humidifier/resp
+topic write esp32/humidifier/status
+
+# Grow camera: heartbeat and capture events only
 user growcam
-topic write growcam/#
+topic write growcam/status
+
+# Mycodo. It has no write access to esp32/pump/cmd while grow-ui does all dosing. Before Mycodo
+# sends doses or calibrates pumps, add:
+#   topic write esp32/pump/cmd
+user mycodo
+topic read esp32/pump/resp
+topic read esp32/pump/status
+topic write esp32/sensors/cmd
+topic read esp32/sensors/status
+topic write esp32/humidifier/cmd
+topic read esp32/humidifier/status
+
+# grow-ui
+user growui
+topic write esp32/pump/cmd
+topic write esp32/sensors/cmd
+topic write esp32/fan/cmd
+topic write esp32/humidifier/cmd
+topic read esp32/pump/resp
+topic read esp32/pump/status
+topic read esp32/sensors/resp
+topic read esp32/sensors/status
+topic read esp32/fan/resp
+topic read esp32/fan/status
+topic read esp32/humidifier/resp
+topic read esp32/humidifier/status
+topic read growcam/status
+
+# Watching traffic with mosquitto_sub. Read only.
+user admin
+topic read esp32/#
+topic read growcam/#
+topic read $SYS/#

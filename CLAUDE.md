@@ -188,8 +188,8 @@ default `http://growcam.local:8000`), not over MQTT. The camera Pi refuses to st
 photo and ends it before one; do not add rules on this side that could disagree. It stops as soon
 as it is no longer on screen.
 
-The camera connects with the shared `mqttclient` login. Access rules for a separate, restricted
-`growcam` login are prepared in `deploy/mosquitto/` but not applied. `docs/mqtt_clients.md` lists every client.
+The camera connects with its own `growcam` login, which can only publish to `growcam/status`.
+`docs/mqtt_clients.md` lists every client.
 
 ## Authentication
 

@@ -1,115 +1,106 @@
 # MQTT hardening: to do
 
 Goal: move the broker from one shared login with full access to one login per client, each limited
-to the topics it needs. The client list and topics are in `mqtt_clients.md`. The broker rules are in
+to the topics it needs. The client list is in `mqtt_clients.md`, the rules are in
 `deploy/mosquitto/acl`, and applying them is described in `deploy/mosquitto/README.md`.
-
-Today every ESP32, grow-ui, Mycodo and the grow camera use the login `mqttclient`, which can read and write
-every topic. The broker has no ACL file. A restricted `growcam` login is written in `deploy/mosquitto/acl` but
-deliberately not applied yet.
 
 ## Ground rules
 
 - [ ] Change the broker only when no dosing batch is running.
 - [ ] Back up `/etc/mosquitto` before each change (step 1 of the README).
-- [ ] Move **one client at a time** and check it before the next. A wrong rule fails quietly: the client
-      connects, but its publishes are dropped.
-- [ ] Keep `mqttclient` with full access in the ACL until every client has moved. Remove it last.
+- [ ] Move **one client at a time** and verify it before the next. A wrong rule fails quietly: the
+      client connects, but messages go missing.
+- [x] Keep `mqttclient` with full access until every client has moved. Remove it last.
 - [ ] Never test a denied publish on an `esp32/` topic. Use `acltest/` or similar.
-- [ ] Passwords go only in `.env`, `secrets.h`, Mycodo settings or `mqtt.toml`. Never in git, docs or chat.
+- [ ] One random password per login, from a password manager. They go only in `.env`, `secrets.h`,
+      Mycodo settings or `mqtt.toml`. Never in git, docs or chat.
 
-## Phase 0: check where things stand
+## Phase 0: where things stand (checked 2026-12-16)
 
-- [ ] On the Pi, confirm `allow_anonymous false` is in effect (a connect with no login is refused).
-- [ ] Confirm the broker listens only where intended (`ss -ltnp | grep 1883`), and that port 1883 is not
-      forwarded on the router.
-- [ ] Decide whether Tailscale access to 1883 is wanted. If not, bind the listener to the LAN address only.
-- [ ] Confirm `persistence true` so retained `online` / `controller_status` messages survive a broker restart.
-- [ ] Confirm the password file is hashed (lines start with `user:$7$`). If any line is plain text, re-add that
-      user with `mosquitto_passwd`.
-- [ ] Turn on denial logging for the rollout: `log_type subscribe`, `log_type unsubscribe` and
-      `log_type warning` in `conf.d/local.conf`. Turn the extra types off afterwards.
+- [x] A connection with no login is refused.
+- [x] The password file is hashed. Its only user is `mqttclient`.
+- [x] `persistence true`. Retained messages exist only on the four `esp32/*/status` topics and
+      `growcam/status`. No command is retained.
+- [x] Logging is already `log_type all`, so refused publishes and every delivery are recorded.
+- [x] A week of broker logs shows each client publishing and receiving only what the rules allow.
+- [x] Mosquitto is 2.0.11-1.2+deb12u2, the newest Debian bookworm package. Debian's security
+      tracker still lists CVE-2026-130491 and CVE-2026-126763 as open for it.
+- [x] Port 1883 is not forwarded on the router (confirmed 2026-12-16).
+- [ ] Decide whether Tailscale access to 1883 is wanted. The broker listens on all interfaces, and
+      no client connected over Tailscale in the week of logs. To close it, use two listeners, the
+      LAN address and `127.0.0.1`: some of Mycodo's connections use `localhost`.
 
-## Phase 1: turn the ACL on (rules already written)
+## Phase 1: turn the rules on
 
-This is the first change to the live broker, because once `acl_file` is set it applies to every login.
-The camera is the first client to move, since its rules already exist.
+- [x] Applied 2026-12-16 with a reload. Backup: `/etc/mosquitto.bak-20261216`.
+- [x] All nine connections stayed up, heartbeats were delivered to grow-ui and Mycodo, readings were
+      still recorded and the log showed no `Denied PUBLISH`.
 
-- [ ] Follow `deploy/mosquitto/README.md` to create the `growcam` login and enable `acl_file`.
-- [ ] Put the new login in `~/grow-cam-data/mqtt.toml` on the camera Pi (replacing `mqttclient`).
-- [ ] Check the Devices tab in grow-ui still shows all four heartbeats, and Mycodo still receives readings.
-- [ ] Check the camera: `growcam/test` is delivered, `acltest/x` is not, and the camera card in grow-ui
-      still goes Up once its status service runs.
-- [ ] Update the camera row in `mqtt_clients.md` and the camera line in the workspace notes.
+Enforcement was proven with the camera's login: a publish to `acltest/x` was refused and logged.
 
-## Phase 2: one login per client
+## Phase 2: move one client at a time
 
-Names below are suggestions. Each needs a `mosquitto_passwd` entry, a new password, and a block in `acl`.
-Add the ACL block **before** switching the client over.
+For each: add the login, put it in the client, then confirm in the broker log that everything the
+client publishes is accepted and everything it subscribes to is delivered (`Sending PUBLISH to`).
 
-| Login | Publishes | Subscribes |
-|---|---|---|
-| `humidifier-esp` | `esp32/humidifier/resp`, `esp32/humidifier/status` | `esp32/humidifier/cmd`, `esp32/sensors/status` |
-| `pump-esp` | `esp32/pump/resp`, `esp32/pump/status` | `esp32/pump/cmd` |
-| `sensor-esp` | `esp32/sensors/resp`, `esp32/sensors/status` | `esp32/sensors/cmd` |
-| `fan-esp` | `esp32/fan/resp`, `esp32/fan/status` | `esp32/fan/cmd` |
-| `mycodo` | `esp32/pump/cmd`, `esp32/sensors/cmd` | `esp32/pump/{resp,status}`, `esp32/sensors/{resp,status}` |
-| `growui` | `esp32/{pump,sensors,fan,humidifier}/cmd` | `esp32/{pump,sensors,fan,humidifier}/{resp,status}`, `growcam/status` |
-| `growcam` | `growcam/status` | nothing |
-| `admin` (for `mosquitto_sub` debugging, from your own machine) | nothing | `esp32/#`, `growcam/#`, `$SYS/#` |
+Before any firmware flash, check the project has no unreleased changes that would ship with it. All
+four controllers keep wireless updates running when the broker refuses their login, so a mistyped
+password can be flashed again.
 
-In Mosquitto's ACL file, "publishes" is `topic write ...` and "subscribes" is `topic read ...`. The ESP32
-last-will message is published on the `status` topic, so that write permission must be there.
-
-Suggested order, safest last. The grow camera is not listed because it moves in Phase 1.
-
-- [ ] **Humidifier first.** It is the least trusted device and still in testing. Add the `humidifier-esp` block,
-      create the login, change `secrets.h`, flash over OTA, check `esp32/humidifier/status` still arrives.
-- [ ] **Fan.** Same steps. It is on the bench, so this is low risk.
-- [ ] **Sensor controller.** Same steps. Check `sensor_reading` still arrives every 60 s and a `read_all` still works.
-- [ ] **Pump controller.** Do this when no batch is running. After the flash, check the heartbeat, a `scan`, and a
-      harmless short `raw` command. Do not run a real dosing batch as the first test.
-- [ ] **Mycodo.** Set the new login on the pump output, the sensor reader and the pump event logger (three places in
-      Mycodo's settings). Restart Mycodo. Check the sensor dashboard and `grow_history.db` get new rows.
-- [ ] **grow-ui.** Change `MQTT_USER` / `MQTT_PASS` in `.env` and restart the `grow-ui` service. Check the live
-      sensor card, the Devices tab, and the camera card if deployed.
-- [ ] Add the `admin` login for your own `mosquitto_sub` use.
+- [x] **Grow camera** (`growcam`), moved 2026-12-16. Heartbeats are accepted and delivered to
+      grow-ui. Still to check: the next capture event.
+- [x] **Fan** (`fan-esp`), moved 2026-12-16 over OTA. Heartbeats, a speed command and its reply all
+      passed, with nothing refused.
+- [x] **Humidifier** (`humidifier-esp`), moved 2026-12-16 over OTA. Mycodo's control was left active
+      and switched it on 90 s after the reboot. Checked: its readings are accepted, the tent readings
+      are delivered to it, and Mycodo's commands and its replies passed, with nothing refused.
+      The cut-offs themselves are still untested on the unit.
+- [x] **Sensor controller** (`sensor-esp`), moved 2026-12-16 over OTA. Readings reach grow-ui, Mycodo
+      and the humidifier, and Mycodo keeps storing them. `read_all` is answered with a reading on
+      `esp32/sensors/status`. A single-sensor read is answered on `esp32/sensors/resp`, and it passed.
+- [x] **Pump controller** (`pump-esp`), moved 2026-12-16 over OTA while idle. The heartbeat reaches
+      grow-ui and Mycodo's event logger, and an Info query on one pump was answered and delivered
+      to both, with nothing refused. No real dosing batch has been run under the new login yet.
+- [x] **Mycodo** (`mycodo`), moved 2026-12-16 in all six places. Mycodo's saved settings do not
+      update until each item's own Save is clicked: a running input must be deactivated first, and
+      each action in a function has its own small Save, separate from the function's. The pump event
+      logger takes its login from the pump output, so restart that input after changing the output.
+      Mycodo shows these passwords in plain text. Checked: readings are stored, the water input and
+      pump event logger receive their messages, and the on and manual commands reached the humidifier.
+      The off command has not fired under the new login yet.
+- [x] **grow-ui** (`growui`), moved 2026-12-16 (`.env` on the Pi, service restarted). Every status
+      topic is delivered to it. Commands and replies passed for the fan, sensors and pump. Its
+      humidifier command was not exercised (the rule matches the proven ones). The `.env` on the PC
+      still holds `mqttclient` and needs the new login before it is run locally again.
+- [x] **Watching by hand** (`admin`), created and tested 2026-12-16. To keep the password off the
+      command line, put it in `~/.config/mosquitto_sub`.
 
 ## Phase 3: close the shared login
 
-- [ ] Watch the broker log for a few days for anything still using `mqttclient`.
-- [ ] Remove the `mqttclient` block from `acl` and delete the user from the password file.
-- [ ] Restart the broker, then confirm every client reconnects.
-- [ ] Update `mqtt_clients.md` (broker user column and the note about the shared login) and the table in
-      `deploy/mosquitto/acl`.
-- [ ] Update the workspace-level notes that say the broker has no ACL.
+- [x] The broker log showed nothing but check scripts using `mqttclient`.
+- [x] Removed 2026-12-16 (the `acl` block and the user, with a reload and a backup at
+      `/etc/mosquitto.bak-20261216-b`). Every client stayed connected, and the log showed no refusals.
+- [x] Updated `mqtt_clients.md`, the README and the workspace notes.
 
-## Phase 4: further hardening, optional
+## Later, optional
 
-- [ ] Give each ESP32 a fixed client ID tied to its login, and use the `%c` / `%u` ACL patterns so a login can only
-      use its own topics.
 - [ ] Set `max_connections` and `message_size_limit` on the listener.
-- [ ] TLS on the listener. This needs a certificate on each ESP32, so only do it if the network stops being trusted
-      (guests on the Wi-Fi, or 1883 reachable from outside).
-- [ ] Rotate passwords on a schedule or after any device is lost or sold. With per-client logins, only that one device
-      has to be re-flashed.
-- [ ] Check retained messages once: `mosquitto_sub -R` skips them, so list them without `-R` and clear any stale ones
-      from topics no longer used.
+- [ ] TLS. Without it, anyone able to capture traffic on the network can read the passwords,
+      whatever the rules say. It needs a certificate and code changes on each ESP32.
+- [ ] Apply a Mosquitto update when Debian releases one.
+- [ ] After a device is lost or sold, change its password.
 
-## Troubleshooting
+## If something goes wrong
 
-- A client connects but nothing arrives: a subscribe was denied. The broker log shows a granted QoS of 128.
-- A client publishes but nobody sees it: the publish was dropped by the ACL. With MQTT 3.1.1 there is no error back
-  to the client, so check the ACL first.
-- Everything stopped after enabling `acl_file`: a user with no entry can do nothing. Check the rule for the shared
-  login is still there, or roll back (README, "Roll back").
-- A pump looks stuck mid-batch after a cutover: `pump-esp` is likely missing write access to `esp32/pump/resp`.
+- A client connects but receives nothing: a read rule is missing. The subscription is still
+  accepted and nothing is logged, so compare the rules with the client's topics.
+- A client publishes but nobody sees it: look for `Denied PUBLISH` in the broker log.
+- A pump seems stuck mid-batch after its move: check `pump-esp` can write `esp32/pump/resp`.
 
 ## Done when
 
-- [ ] No client uses `mqttclient`, and the user no longer exists. That includes the grow camera, whose
-      `~/grow-cam-data/mqtt.toml` must hold the `growcam` login (check it is still mode 600).
-- [ ] The camera login can write only under `growcam/` and cannot read anything.
-- [ ] Only `growui` and `mycodo` can publish to any `*/cmd` topic.
-- [ ] Each ESP32 can only publish to its own `resp` and `status` topics.
+- [x] No client uses `mqttclient`, and the user no longer exists.
+- [ ] Only `growui` can command the pumps and fan, and only `growui` and `mycodo` can command the
+      sensors and humidifier.
+- [ ] Each ESP32 can publish only to its own `resp` and `status` topics.
 - [ ] `mqtt_clients.md` matches what is on the broker.
