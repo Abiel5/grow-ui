@@ -256,6 +256,8 @@ class EventTests(RecordsTestCase):
         "trim": {},
         "pest_treatment": {"product": "neem", "area": "whole canopy"},
         "observation": {},
+        "nutrient_addition": {"amount": "20 ml CalMag"},
+        "other": {},
     }
 
     def test_every_form_type_can_be_logged(self):

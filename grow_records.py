@@ -118,11 +118,13 @@ LABELS = {
     "reservoir_change": "Reservoir change",
     "topoff": "Top-off",
     "flush": "Flush",
+    "nutrient_addition": "Nutrients added",
     "top": "Topping",
     "defoliate": "Defoliation",
     "trim": "Trim",
     "pest_treatment": "Pest treatment",
     "observation": "Observation",
+    "other": "Other",
 }
 
 EVENT_FIELDS = {
@@ -156,11 +158,13 @@ EVENT_FIELDS = {
     },
     "topoff": {"volume_gal": ("num", True, (0.01, 1000))},
     "flush":  {"volume_gal": ("num", True, (0.01, 1000))},
-    "top":        {"amount": ("str", False, 100)},
+    "nutrient_addition": {"amount": ("str", False, 100)},
+    "top":       {"amount": ("str", False, 100)},
     "defoliate":  {"amount": ("str", False, 100)},
     "trim":       {"amount": ("str", False, 100)},
     "pest_treatment": {"product": ("str", True, 100), "area": ("str", False, 100)},
     "observation": {},
+    "other": {},
 }
 
 # These two change other rows, so they are only written by transfer() and flip().
